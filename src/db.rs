@@ -199,6 +199,9 @@ impl Store {
         let store = Self { pool };
         store.init_schema().await?;
         store.restrict_database_permissions();
+        if store.adopt_legacy_account().await? {
+            tracing::info!("adopted the pre-rewrite administrator account");
+        }
         Ok(store)
     }
 
@@ -355,6 +358,41 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(Into::into))
+    }
+
+    /// Adopt the pre-rewrite administrator when upgrading an existing data
+    /// directory in place. The old row keeps working through the legacy
+    /// PBKDF2 columns and is upgraded to Bcrypt on first login.
+    pub async fn adopt_legacy_account(&self) -> Result<bool> {
+        let users_table: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if users_table.is_none() {
+            return Ok(false);
+        }
+
+        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&self.pool)
+            .await?;
+        if users > 0 {
+            return Ok(false);
+        }
+
+        let result = sqlx::query(
+            "INSERT INTO users
+                (name, username, email, password, legacy_hash, legacy_salt,
+                 legacy_iterations, remember_token, created_at, updated_at)
+             SELECT username, username, NULL, password_hash, password_hash, salt,
+                    iterations, NULL, created_at, updated_at
+             FROM auth_account
+             WHERE id = 1",
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 
     pub async fn create_auth_account(

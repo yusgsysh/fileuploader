@@ -51,7 +51,11 @@ pub async fn import_legacy(
         .to_string_lossy()
         .to_string();
     if std::fs::canonicalize(path).ok() == std::fs::canonicalize(&destination).ok() {
-        console.error("The legacy database is the active database; no import is needed.");
+        if store.adopt_legacy_account().await? {
+            console.success("Adopted the legacy administrator account from the active database.");
+        } else {
+            console.info("The active database already has an administrator; nothing was copied.");
+        }
 
         return Ok(());
     }
