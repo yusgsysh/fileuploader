@@ -28,6 +28,13 @@ case "$DB_URL" in
             exit 1
         fi
 
+        if [ -e "$DB_PATH" ] && [ ! -w "$DB_PATH" ]; then
+            echo "ERROR: SQLite database $DB_PATH is not writable by uid $(id -u) gid $(id -g)." >&2
+            ls -l "$DB_PATH" >&2 2>/dev/null || true
+            echo "Fix on the host: podman unshare chown -R $(id -u):$(id -g) <volume-mountpoint>" >&2
+            exit 1
+        fi
+
         if [ ! -e "$DB_PATH" ]; then
             : > "$DB_PATH" || {
                 echo "ERROR: cannot create the SQLite database at $DB_PATH" >&2
