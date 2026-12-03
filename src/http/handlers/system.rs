@@ -1,0 +1,102 @@
+use std::path::Path;
+
+use laravel::prelude::*;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::{
+    db::Store,
+    models::{MegaStatus, MegaTestResult, RuntimeSummary, SystemStatus},
+    services::{
+        mega::{self, MegaService},
+        settings::SettingsState,
+        task_manager::TaskManager,
+    },
+};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct OptionalMegaTest {
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+pub async fn status(
+    store: Inject<Store>,
+    settings: Inject<SettingsState>,
+    manager: Inject<TaskManager>,
+    mega_service: Inject<MegaService>,
+) -> laravel::Result<Json<SystemStatus>> {
+    let settings = settings.snapshot().await;
+    let counts = store.task_counts().await?;
+    let database_ok = sqlx::query_scalar::<_, i64>("SELECT 1")
+        .fetch_one(&store.pool)
+        .await
+        .is_ok();
+    let mega_status = mega_service.status(&settings).await;
+    let (temp_bytes, temp_dirs) = mega::temp_usage(Path::new(&settings.mega_temp_dir));
+
+    Ok(Json(SystemStatus {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        uptime_secs: manager.started_at().elapsed().as_secs(),
+        database_ok,
+        queued_tasks: counts.pending.max(0) as usize,
+        active_tasks: manager.active_count(),
+        tasks: counts,
+        mega_temp_bytes: temp_bytes,
+        mega_temp_dirs: temp_dirs,
+        settings: RuntimeSummary {
+            max_http_tasks: settings.max_http_tasks,
+            max_mega_tasks: settings.max_mega_tasks,
+            upload_concurrency: settings.upload_concurrency,
+            part_size_bytes: settings.part_size_bytes,
+            http_buffer_bytes: settings.http_buffer_bytes,
+            max_pending_parts: settings.max_pending_parts,
+        },
+        mega: mega_status,
+    }))
+}
+
+pub async fn mega_status(
+    settings: Inject<SettingsState>,
+    mega_service: Inject<MegaService>,
+) -> laravel::Result<Json<MegaStatus>> {
+    let settings = settings.snapshot().await;
+
+    Ok(Json(mega_service.status(&settings).await))
+}
+
+pub async fn mega_test(
+    settings: Inject<SettingsState>,
+    mega_service: Inject<MegaService>,
+    request: Request,
+) -> laravel::Result<Json<MegaTestResult>> {
+    let settings = settings.snapshot().await;
+    let payload = crate::http::json::<OptionalMegaTest>(&request)
+        .unwrap_or_else(|_| OptionalMegaTest::default());
+
+    Ok(Json(
+        mega_service.test(&settings, payload.url.as_deref()).await,
+    ))
+}
+
+pub async fn healthz(store: Inject<Store>) -> (StatusCode, Json<serde_json::Value>) {
+    match sqlx::query_scalar::<_, i64>("SELECT 1")
+        .fetch_one(&store.pool)
+        .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
+        Err(error) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "error", "detail": error.to_string() })),
+        ),
+    }
+}
+
+pub async fn version() -> Json<serde_json::Value> {
+    Json(json!({
+        "name": "fileuploader",
+        "version": env!("CARGO_PKG_VERSION"),
+        "framework": "laravel-rust",
+        "laravel": laravel::VERSION,
+    }))
+}

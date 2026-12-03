@@ -7,10 +7,10 @@ use std::{
 use aws_config::retry::RetryConfig;
 use aws_credential_types::Credentials;
 use aws_sdk_s3::{
+    Client,
     config::{Region, RequestChecksumCalculation, ResponseChecksumValidation},
     primitives::ByteStream,
     types::{CompletedMultipartUpload, CompletedPart},
-    Client,
 };
 use bytes::Bytes;
 use tokio::{
@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::{
-    models::{parse_metadata, PartInfo, S3ConfigRecord},
+    models::{PartInfo, S3ConfigRecord, parse_metadata},
     progress::ProgressHandle,
 };
 
@@ -45,6 +45,55 @@ pub enum S3Error {
 impl S3Error {
     pub fn is_cancelled(&self) -> bool {
         matches!(self, Self::Cancelled)
+    }
+}
+
+/// Turn an SDK error into a diagnostic that separates network problems from
+/// credential and bucket problems. The SDK error never contains the secret key
+/// or the signed request, so echoing it is safe.
+pub fn describe_error(error: &S3Error, config: &S3ConfigRecord) -> String {
+    let raw = error.to_string();
+    let lower = raw.to_lowercase();
+    let endpoint = if config.endpoint.is_empty() {
+        format!("AWS S3 ({})", config.region)
+    } else {
+        config.endpoint.clone()
+    };
+
+    if lower.contains("dns error")
+        || lower.contains("failed to lookup")
+        || lower.contains("name or service not known")
+        || lower.contains("nodename nor servname")
+    {
+        format!(
+            "DNS resolution failed for the S3 endpoint `{endpoint}`. Check the container's DNS and outbound network; this is not an S3 credential error. Details: {raw}"
+        )
+    } else if lower.contains("connection refused") || lower.contains("connect error") {
+        format!(
+            "Could not connect to the S3 endpoint `{endpoint}`. Check the endpoint URL, port, TLS setting and container networking; this is not an S3 credential error. Details: {raw}"
+        )
+    } else if lower.contains("timed out") || lower.contains("timeout") {
+        format!(
+            "The S3 request to `{endpoint}` timed out. Check network reachability and the endpoint configuration. Details: {raw}"
+        )
+    } else if lower.contains("invalidaccesskeyid") {
+        format!("S3 rejected the Access Key ID. Verify `S3_ACCESS_KEY`. Details: {raw}")
+    } else if lower.contains("signaturedoesnotmatch") {
+        format!(
+            "S3 rejected the request signature. Verify `S3_SECRET_KEY`, the region, and the endpoint. Details: {raw}"
+        )
+    } else if lower.contains("accessdenied") || lower.contains("forbidden") {
+        format!(
+            "S3 denied access (403). The credentials may lack permission for bucket `{}` or this action. Details: {raw}",
+            config.bucket
+        )
+    } else if lower.contains("nosuchbucket") {
+        format!(
+            "Bucket `{}` does not exist or is not accessible with these credentials. Details: {raw}",
+            config.bucket
+        )
+    } else {
+        raw
     }
 }
 
@@ -96,10 +145,10 @@ impl S3Service {
     }
 
     pub fn client(&self, cfg: &S3ConfigRecord) -> Result<Client, S3Error> {
-        if let Some(cached) = self.cache.lock().unwrap().get(&cfg.id) {
-            if cached.updated_at == cfg.updated_at {
-                return Ok(cached.client.clone());
-            }
+        if let Some(cached) = self.cache.lock().unwrap().get(&cfg.id)
+            && cached.updated_at == cfg.updated_at
+        {
+            return Ok(cached.client.clone());
         }
         let endpoint = normalize_endpoint(cfg)?;
         let mut builder = aws_sdk_s3::Config::builder()
@@ -257,12 +306,12 @@ impl S3Service {
                 "Part size must be between 5 MiB and 5 GiB".into(),
             ));
         }
-        if let Some(expected) = request.expected_size {
-            if expected > MAX_S3_OBJECT_BYTES {
-                return Err(S3Error::Config(
-                    "Object exceeds the S3 maximum object size of 5 TiB".into(),
-                ));
-            }
+        if let Some(expected) = request.expected_size
+            && expected > MAX_S3_OBJECT_BYTES
+        {
+            return Err(S3Error::Config(
+                "Object exceeds the S3 maximum object size of 5 TiB".into(),
+            ));
         }
         // Serialize uploads to the same object inside this process. S3 does
         // not provide an atomic create-if-absent for multipart complete, so
@@ -273,21 +322,20 @@ impl S3Service {
             guard = object_lock.lock_owned() => guard,
         };
 
-        if !request.allow_overwrite {
-            if let Some(metadata) = self
+        if !request.allow_overwrite
+            && let Some(metadata) = self
                 .object_metadata(&client, &request.bucket, &request.key)
                 .await?
-            {
-                let same_task = metadata
-                    .get("fileuploader-task-id")
-                    .map(|owner| owner == &request.task_id)
-                    .unwrap_or(false);
-                if !same_task {
-                    return Err(S3Error::ObjectExists(format!(
-                        "s3://{}/{}",
-                        request.bucket, request.key
-                    )));
-                }
+        {
+            let same_task = metadata
+                .get("fileuploader-task-id")
+                .map(|owner| owner == &request.task_id)
+                .unwrap_or(false);
+            if !same_task {
+                return Err(S3Error::ObjectExists(format!(
+                    "s3://{}/{}",
+                    request.bucket, request.key
+                )));
             }
         }
 
@@ -316,30 +364,30 @@ impl S3Service {
             )
             .await;
 
-        if result.is_err() {
-            if let Some(id) = upload_id.as_deref() {
-                warn!(
-                    bucket = %request.bucket,
-                    object = %request.key,
-                    "aborting multipart upload after failure/cancellation"
-                );
-                match self
-                    .abort_upload(
-                        &client,
-                        &request.bucket,
-                        &request.key,
-                        id,
-                        max_retries,
-                        &cancel,
-                    )
-                    .await
-                {
-                    Ok(()) => progress.set_upload(None, None),
-                    Err(err) => warn!(
-                        error = %err,
-                        "failed to abort multipart upload; the upload ID is kept for retry"
-                    ),
-                }
+        if result.is_err()
+            && let Some(id) = upload_id.as_deref()
+        {
+            warn!(
+                bucket = %request.bucket,
+                object = %request.key,
+                "aborting multipart upload after failure/cancellation"
+            );
+            match self
+                .abort_upload(
+                    &client,
+                    &request.bucket,
+                    &request.key,
+                    id,
+                    max_retries,
+                    &cancel,
+                )
+                .await
+            {
+                Ok(()) => progress.set_upload(None, None),
+                Err(err) => warn!(
+                    error = %err,
+                    "failed to abort multipart upload; the upload ID is kept for retry"
+                ),
             }
         }
         result
@@ -507,14 +555,13 @@ impl S3Service {
                                     "Downloaded byte count mismatch: stream says {total_bytes}, received {bytes_seen}"
                                 )));
                             }
-                            if let Some(expected) = request.expected_size {
-                                if total_bytes != expected {
+                            if let Some(expected) = request.expected_size
+                                && total_bytes != expected {
                                     return Err(S3Error::SizeMismatch {
                                         expected,
                                         actual: total_bytes,
                                     });
                                 }
-                            }
                             if total_bytes == 0 {
                                 // Zero-byte objects cannot be completed through
                                 // multipart upload on all S3 implementations.
@@ -852,7 +899,7 @@ async fn upload_part_with_retry(
             Ok(Ok(response)) => {
                 return response.e_tag().map(ToOwned::to_owned).ok_or_else(|| {
                     S3Error::Failed(format!("UploadPart {part_number} returned no ETag"))
-                })
+                });
             }
             Ok(Err(err)) => last_error = format!("{err:?}"),
             Err(_) => last_error = format!("UploadPart {part_number} timed out"),

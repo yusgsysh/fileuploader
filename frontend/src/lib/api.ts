@@ -27,11 +27,22 @@ export class ApiError extends Error {
   }
 }
 
+function csrfToken(): string {
+  const prefix = "XSRF-TOKEN=";
+  const cookie = document.cookie
+    .split("; ")
+    .find((entry) => entry.startsWith(prefix));
+  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : "";
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: "same-origin",
     headers: {
+      Accept: "application/json",
       "Content-Type": "application/json",
+      "X-XSRF-TOKEN": csrfToken(),
       ...(init?.headers ?? {}),
     },
   });

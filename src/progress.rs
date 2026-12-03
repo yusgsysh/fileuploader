@@ -1,8 +1,8 @@
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, mpsc as async_mpsc, oneshot};
 use tracing::warn;
 
 use crate::{
-    db::{now, Store},
+    db::{Store, now},
     models::{
         MegaProgress, PartInfo, ProgressDto, ResolvedSource, ServerEvent, SourceType, TaskDto,
         TaskRecord, TaskStage, TaskStatus,

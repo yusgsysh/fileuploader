@@ -6,12 +6,12 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use reqwest::{
+    Client, Response, StatusCode,
     header::{
-        HeaderName, HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_DISPOSITION,
-        CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, LOCATION, RANGE,
+        ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LENGTH,
+        CONTENT_RANGE, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RANGE,
     },
     redirect::Policy,
-    Client, Response, StatusCode,
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -22,8 +22,8 @@ use crate::{
     models::AppSettings,
     progress::ProgressHandle,
     security::{
-        filename_from_content_disposition, filename_from_url, sanitize_filename,
-        validate_public_url, SafeDnsResolver,
+        SafeDnsResolver, filename_from_content_disposition, filename_from_url, sanitize_filename,
+        validate_public_url,
     },
     services::s3::StreamPart,
 };
@@ -171,10 +171,11 @@ impl HttpDownloader {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<i64>().ok())
             .filter(|value| *value >= 0);
-        if let Some(total) = total_bytes {
-            if self.max_file_bytes > 0 && total > self.max_file_bytes {
-                return Err(DownloadError::SizeLimit(self.max_file_bytes));
-            }
+        if let Some(total) = total_bytes
+            && self.max_file_bytes > 0
+            && total > self.max_file_bytes
+        {
+            return Err(DownloadError::SizeLimit(self.max_file_bytes));
         }
         let content_type = headers
             .get(CONTENT_TYPE)
@@ -465,10 +466,8 @@ impl HttpDownloader {
             if let Some(referer) = spec.referer.as_deref() {
                 request = request.header(reqwest::header::REFERER, referer);
             }
-            if same_origin {
-                if let Some(cookie) = spec.cookie.as_deref() {
-                    request = request.header(reqwest::header::COOKIE, cookie);
-                }
+            if same_origin && let Some(cookie) = spec.cookie.as_deref() {
+                request = request.header(reqwest::header::COOKIE, cookie);
             }
             for (name, value) in &spec.headers {
                 if is_forbidden_request_header(name) {
@@ -488,15 +487,13 @@ impl HttpDownloader {
                     .map_err(|_| DownloadError::Http("invalid header value".into()))?;
                 request = request.header(name, value);
             }
-            if same_origin {
-                if let Some(username) = spec.auth_username.as_deref() {
-                    request = request.basic_auth(username, spec.auth_password.as_deref());
-                }
+            if same_origin && let Some(username) = spec.auth_username.as_deref() {
+                request = request.basic_auth(username, spec.auth_password.as_deref());
             }
-            if let Some(start) = range_start {
-                if start > 0 {
-                    request = request.header(RANGE, format!("bytes={start}-"));
-                }
+            if let Some(start) = range_start
+                && start > 0
+            {
+                request = request.header(RANGE, format!("bytes={start}-"));
             }
             let response = tokio::select! {
                 _ = cancel.cancelled() => return Err(DownloadError::Cancelled),

@@ -1,41 +1,38 @@
-use axum::{
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    Json,
-};
-use serde::Serialize;
-use tracing::error;
+use laravel::errors::Status;
 
-#[derive(Debug, Serialize)]
-struct ErrorBody {
-    error: ErrorDetail,
-}
-
-#[derive(Debug, Serialize)]
-struct ErrorDetail {
-    code: &'static str,
-    message: String,
-}
-
-#[derive(Debug, thiserror::Error)]
+/// A domain error with an HTTP status and a stable machine-readable code.
+///
+/// Handlers return these through `?`; the application's error responder renders
+/// them as `{"error": {"code": "...", "message": "..."}}`, which is the shape the
+/// bundled frontend has always consumed.
+#[derive(Debug, thiserror::Error, Status)]
 pub enum AppError {
     #[error("{0}")]
+    #[status(400)]
     BadRequest(String),
     #[error("{0}")]
+    #[status(401)]
     Unauthorized(String),
     #[error("{0}")]
+    #[status(404)]
     NotFound(String),
     #[error("{0}")]
+    #[status(409)]
     Conflict(String),
     #[error("{0}")]
+    #[status(429)]
     TooManyRequests(String),
     #[error("{0}")]
+    #[status(503)]
     ServiceUnavailable(String),
     #[error("{0}")]
+    #[status(502)]
     Upstream(String),
     #[error(transparent)]
+    #[status(500)]
     Internal(#[from] anyhow::Error),
     #[error(transparent)]
+    #[status(500)]
     Sqlx(#[from] sqlx::Error),
 }
 
@@ -56,39 +53,26 @@ impl AppError {
         Self::Internal(anyhow::anyhow!(message.into()))
     }
 
-    fn status_and_code(&self) -> (StatusCode, &'static str) {
+    /// A stable code for API clients.
+    pub fn code(&self) -> &'static str {
         match self {
-            Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
-            Self::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
-            Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
-            Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
-            Self::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_tasks"),
-            Self::ServiceUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable"),
-            Self::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream_error"),
-            Self::Internal(_) | Self::Sqlx(_) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
-            }
+            Self::BadRequest(_) => "bad_request",
+            Self::Unauthorized(_) => "unauthorized",
+            Self::NotFound(_) => "not_found",
+            Self::Conflict(_) => "conflict",
+            Self::TooManyRequests(_) => "too_many_tasks",
+            Self::ServiceUnavailable(_) => "service_unavailable",
+            Self::Upstream(_) => "upstream_error",
+            Self::Internal(_) | Self::Sqlx(_) => "internal_error",
         }
     }
-}
 
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        let (status, code) = self.status_and_code();
-        if matches!(self, Self::Internal(_) | Self::Sqlx(_)) {
-            error!(error = %self, "request failed");
-        }
-        let message = match &self {
+    /// The message safe to return to a client. Internal details stay in logs.
+    pub fn public_message(&self) -> String {
+        match self {
             Self::Internal(_) | Self::Sqlx(_) => "Internal server error".to_string(),
             other => other.to_string(),
-        };
-        (
-            status,
-            Json(ErrorBody {
-                error: ErrorDetail { code, message },
-            }),
-        )
-            .into_response()
+        }
     }
 }
 

@@ -7,17 +7,26 @@ services:
     ports:
       - "${APP_PORT:-8080}:8080"
     environment:
-      APP_HOST: 0.0.0.0
-      APP_PORT: 8080
-      DATA_DIR: /app/data
-      DATABASE_URL: sqlite:///app/data/fileuploader.db
-      STATIC_DIR: /app/static
-      LOG_FORMAT: ${LOG_FORMAT:-pretty}
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:?Set APP_KEY in .env (./fileuploader key:generate --show)}
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8080
+      SERVER_SHUTDOWN_TIMEOUT: "30"
+      DB_CONNECTION: sqlite
+      DATABASE_URL: sqlite:///app/data/fileuploader.db?mode=rwc&journal_mode=wal&synchronous=normal
+      SESSION_DRIVER: database
+      SESSION_LIFETIME: ${SESSION_LIFETIME:-120}
+      SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+      CACHE_STORE: memory
+      QUEUE_CONNECTION: sync
+      BROADCAST_CONNECTION: discard
+      FEATURE_STORE: memory
+      WORKFLOW_STORE: memory
       RUST_LOG: ${RUST_LOG:-info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn}
       TZ: ${TZ:-UTC}
 
-      # Optional first-run S3 configuration. After the first start it is
-      # managed in the UI. Leave S3_ACCESS_KEY / S3_SECRET_KEY empty to skip.
       SEED_DEFAULT_S3: ${SEED_DEFAULT_S3:-true}
       S3_CONFIG_ID: ${S3_CONFIG_ID:-default}
       S3_CONFIG_NAME: ${S3_CONFIG_NAME:-Default S3}
@@ -57,24 +66,18 @@ services:
     volumes:
       - fileuploader_data:/app/data
       - fileuploader_mega_tmp:/app/tmp/mega
-
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 20s
       timeout: 5s
       retries: 5
-      start_period: 20s
-
-    stop_grace_period: 30s
+      start_period: 25s
+    stop_grace_period: 40s
     security_opt:
       - no-new-privileges:true
-
-    # Conservative defaults; tune for your workload. Memory is bounded by
-    # Part Size × (pending parts + upload concurrency), independent of file size.
     mem_limit: 1g
     cpus: 2.0
     pids_limit: 256
-
     logging:
       driver: json-file
       options:

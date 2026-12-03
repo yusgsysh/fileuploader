@@ -1,13 +1,9 @@
-# Podman / Buildah container definition.
-# Build: podman build -f Containerfile -t fileuploader:local .
-# Keep this file in sync with Dockerfile.
-#
 # syntax=docker/dockerfile:1
 
 # ---------------------------------------------------------------------------
 # Frontend build
 # ---------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS frontend
+FROM node:24-bookworm-slim AS frontend
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -24,13 +20,10 @@ RUN apt-get update \
 WORKDIR /build
 ENV CARGO_NET_RETRY=5 \
     CARGO_HTTP_TIMEOUT=60
-COPY Cargo.toml Cargo.lock ./
-# Build dependency crates in a cached layer. Source changes then only rebuild
-# this crate instead of recompiling the entire dependency graph. The dummy
-# sources use none of the dependencies, which would make Cargo 1.100 emit an
-# unused-dependency warning for every crate; allow that lint only for this
-# warm-up build and restore the real manifest afterwards.
-RUN mkdir -p src \
+COPY Cargo.toml Cargo.lock build.rs ./
+# Warm the dependency graph. The dummy crate uses none of the dependencies, so
+# silence cargo's unused-dependency lint for this layer only.
+RUN mkdir -p src database/migrations database/schema \
     && cp Cargo.toml Cargo.toml.warmup \
     && printf '\n[lints.cargo]\nunused_dependencies = "allow"\n' >> Cargo.toml \
     && printf 'fn main() {}\n' > src/main.rs \
@@ -39,18 +32,13 @@ RUN mkdir -p src \
     && mv Cargo.toml.warmup Cargo.toml \
     && rm -rf src
 COPY src ./src
-# BuildKit keeps the build context's mtimes, which are older than the dummy
-# artifacts created above. Cargo then considers the crate fresh and leaves the
-# placeholder binary in place, producing an image that exits immediately.
-# Drop this crate's artifacts (dependencies stay cached), touch the sources, and
-# assert that the real binary was linked.
+COPY database ./database
 RUN cargo clean -p fileuploader --release \
     && find src -name '*.rs' -exec touch {} + \
-    && cargo build --release --locked \
-    && grep -aq "FileUploader is ready" target/release/fileuploader
+    && cargo build --release --locked
 
 # ---------------------------------------------------------------------------
-# Runtime: Debian 12 + official MEGAcmd package repository
+# Runtime: Debian 12 + official MEGAcmd package
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
@@ -75,38 +63,49 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends megacmd \
     && rm -rf /var/lib/apt/lists/* \
     && test -x /usr/bin/mega-get \
-    && test -x /usr/bin/mega-cmd-server \
-    && test -x /usr/bin/mega-version
+    && test -x /usr/bin/mega-cmd-server
 
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /app/data /app/tmp/mega /app/static /app/data/mega-home \
+    && mkdir -p /app/data /app/tmp/mega /app/public /app/storage/app /app/storage/logs /app/data/mega-home \
     && chown -R app:app /app
 
 WORKDIR /app
 COPY --from=backend /build/target/release/fileuploader /usr/local/bin/fileuploader
-COPY --from=frontend /build/frontend/dist /app/static
+COPY --from=frontend /build/frontend/dist /app/public
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
-ENV APP_HOST=0.0.0.0 \
-    APP_PORT=8080 \
-    DATA_DIR=/app/data \
-    DATABASE_URL=sqlite:///app/data/fileuploader.db \
-    STATIC_DIR=/app/static \
+ENV APP_ENV=production \
+    APP_DEBUG=false \
+    APP_URL=http://localhost:8080 \
+    SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8080 \
+    SERVER_SHUTDOWN_TIMEOUT=30 \
+    DB_CONNECTION=sqlite \
+    DATABASE_URL=sqlite:///app/data/fileuploader.db?mode=rwc&journal_mode=wal&synchronous=normal \
+    SESSION_DRIVER=database \
+    CACHE_STORE=memory \
+    QUEUE_CONNECTION=sync \
+    BROADCAST_CONNECTION=discard \
+    FEATURE_STORE=memory \
+    WORKFLOW_STORE=memory \
     MEGA_HOME=/app/data/mega-home \
     MEGA_TEMP_DIR=/app/tmp/mega \
     MEGA_AUTO_START_SERVER=true \
+    RUN_MIGRATIONS=true \
     RUST_LOG=info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn
 
 LABEL org.opencontainers.image.title="FileUploader" \
-      org.opencontainers.image.description="Self-hosted streaming HTTP/MEGA downloader with S3 multipart upload" \
+      org.opencontainers.image.description="Self-hosted streaming HTTP/MEGA downloader with S3 multipart upload, built with Laravel for Rust" \
       org.opencontainers.image.source="https://github.com/yusgsysh/fileuploader" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses=MIT
 
 USER app
 EXPOSE 8080
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=5 \
+HEALTHCHECK --interval=20s --timeout=5s --start-period=25s --retries=5 \
     CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["/usr/local/bin/fileuploader"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
+CMD ["serve"]

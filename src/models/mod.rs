@@ -1,12 +1,17 @@
 use std::collections::HashMap;
 
+use laravel::prelude::Enum;
 use serde::{Deserialize, Serialize};
+
+pub mod user;
+
+pub use user::User;
 
 // ---------------------------------------------------------------------------
 // Task enums
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceType {
     #[default]

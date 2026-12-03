@@ -2,8 +2,8 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, RwLock as StdRwLock,
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime},
 };
@@ -13,7 +13,7 @@ use bytes::BytesMut;
 use tokio::{
     fs::File,
     io::AsyncReadExt,
-    sync::{mpsc, RwLock},
+    sync::{RwLock, mpsc},
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -21,8 +21,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    config::create_private_dir,
-    db::{now, Store},
+    db::{Store, now},
     error::AppError,
     models::{
         AppSettings, CreateTaskRequest, MegaProgress, ResolvedSource, S3ConfigRecord, SourceType,
@@ -38,6 +37,7 @@ use crate::{
         mega::{self, MegaFile, MegaService},
         s3::{S3Service, StreamPart, UploadRequest},
     },
+    support::config::create_private_dir,
 };
 
 #[derive(Clone)]
@@ -60,6 +60,7 @@ struct Inner {
     tokens: StdRwLock<HashMap<String, RunningTask>>,
     gates: Gates,
     events: tokio::sync::broadcast::Sender<crate::models::ServerEvent>,
+    started_at: std::time::Instant,
 }
 
 #[derive(Clone)]
@@ -181,12 +182,26 @@ impl TaskManager {
                     mega: DynamicGate::new(snapshot.max_mega_tasks.max(1) as usize),
                 },
                 events,
+                started_at: std::time::Instant::now(),
             }),
         }
     }
 
     pub fn settings(&self) -> Arc<RwLock<AppSettings>> {
         self.inner.settings.clone()
+    }
+
+    /// Subscribe to the same task events the task manager publishes.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<crate::models::ServerEvent> {
+        self.inner.events.subscribe()
+    }
+
+    pub fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    pub fn started_at(&self) -> std::time::Instant {
+        self.inner.started_at
     }
 
     pub async fn create_task(&self, request: CreateTaskRequest) -> Result<TaskRecord, AppError> {
@@ -255,27 +270,27 @@ impl TaskManager {
                 ));
             }
         }
-        if let Some(username) = request.auth_username.as_deref() {
-            if username.len() > 512 {
-                return Err(AppError::bad_request(
-                    "Basic authentication username is too long",
-                ));
-            }
+        if let Some(username) = request.auth_username.as_deref()
+            && username.len() > 512
+        {
+            return Err(AppError::bad_request(
+                "Basic authentication username is too long",
+            ));
         }
-        if let Some(user_agent) = request.user_agent.as_deref() {
-            if user_agent.len() > 2048 {
-                return Err(AppError::bad_request("User-Agent is too long"));
-            }
+        if let Some(user_agent) = request.user_agent.as_deref()
+            && user_agent.len() > 2048
+        {
+            return Err(AppError::bad_request("User-Agent is too long"));
         }
-        if let Some(cookie) = request.cookie.as_deref() {
-            if cookie.len() > 16_384 {
-                return Err(AppError::bad_request("Cookie header is too long"));
-            }
+        if let Some(cookie) = request.cookie.as_deref()
+            && cookie.len() > 16_384
+        {
+            return Err(AppError::bad_request("Cookie header is too long"));
         }
-        if let Some(referer) = request.referer.as_deref() {
-            if referer.len() > crate::security::MAX_URL_CHARS {
-                return Err(AppError::bad_request("Referer is too long"));
-            }
+        if let Some(referer) = request.referer.as_deref()
+            && referer.len() > crate::security::MAX_URL_CHARS
+        {
+            return Err(AppError::bad_request("Referer is too long"));
         }
 
         let id = Uuid::new_v4().to_string();
@@ -402,25 +417,23 @@ impl TaskManager {
             return Err(AppError::conflict("Task is still active"));
         }
         let settings = self.inner.settings.read().await.clone();
-        if let Some(upload_id) = record.s3_upload_id.clone() {
-            if let Some(config) = self.inner.db.get_s3_config(&record.s3_config_id).await? {
-                if let Err(err) = self
-                    .inner
-                    .s3
-                    .abort(
-                        &config,
-                        &record.bucket,
-                        record.s3_key.as_deref().unwrap_or_default(),
-                        &upload_id,
-                        settings.max_retries as u32,
-                    )
-                    .await
-                {
-                    return Err(AppError::Upstream(format!(
-                        "Cannot retry until the previous multipart upload is aborted: {err}"
-                    )));
-                }
-            }
+        if let Some(upload_id) = record.s3_upload_id.clone()
+            && let Some(config) = self.inner.db.get_s3_config(&record.s3_config_id).await?
+            && let Err(err) = self
+                .inner
+                .s3
+                .abort(
+                    &config,
+                    &record.bucket,
+                    record.s3_key.as_deref().unwrap_or_default(),
+                    &upload_id,
+                    settings.max_retries as u32,
+                )
+                .await
+        {
+            return Err(AppError::Upstream(format!(
+                "Cannot retry until the previous multipart upload is aborted: {err}"
+            )));
         }
         self.inner
             .db
@@ -451,21 +464,19 @@ impl TaskManager {
         if let (Some(upload_id), Ok(Some(config))) = (
             record.s3_upload_id.as_deref(),
             self.inner.db.get_s3_config(&record.s3_config_id).await,
-        ) {
-            if let Err(err) = self
-                .inner
-                .s3
-                .abort(
-                    &config,
-                    &record.bucket,
-                    record.s3_key.as_deref().unwrap_or_default(),
-                    upload_id,
-                    settings.max_retries as u32,
-                )
-                .await
-            {
-                warn!(task_id = %id, error = %err, "failed to abort multipart upload while deleting task");
-            }
+        ) && let Err(err) = self
+            .inner
+            .s3
+            .abort(
+                &config,
+                &record.bucket,
+                record.s3_key.as_deref().unwrap_or_default(),
+                upload_id,
+                settings.max_retries as u32,
+            )
+            .await
+        {
+            warn!(task_id = %id, error = %err, "failed to abort multipart upload while deleting task");
         }
         if let Ok(task_dir) = self.inner.mega.task_dir(&settings, id) {
             let _ = mega::cleanup_task_dir(&task_dir).await;
@@ -811,13 +822,14 @@ impl TaskManager {
                 }
             })?;
         let info = prepared.info.clone();
-        if let Some(total) = info.total_bytes {
-            if settings.max_file_bytes > 0 && total > settings.max_file_bytes {
-                return Err(TaskFailure::failed(format!(
-                    "Source file is larger than the configured limit of {} bytes",
-                    settings.max_file_bytes
-                )));
-            }
+        if let Some(total) = info.total_bytes
+            && settings.max_file_bytes > 0
+            && total > settings.max_file_bytes
+        {
+            return Err(TaskFailure::failed(format!(
+                "Source file is larger than the configured limit of {} bytes",
+                settings.max_file_bytes
+            )));
         }
         progress.set_source(
             ResolvedSource::Http,
@@ -901,7 +913,9 @@ impl TaskManager {
             }
             Err(err) => {
                 let _ = download;
-                Err(TaskFailure::failed(err.to_string()))
+                Err(TaskFailure::failed(crate::services::s3::describe_error(
+                    &err, &config,
+                )))
             }
         }
     }
@@ -1057,20 +1071,22 @@ impl TaskManager {
                         Ok(Ok(())) => {}
                         Ok(Err(err)) => return Err(TaskFailure::failed(err)),
                         Err(err) => {
-                            return Err(TaskFailure::failed(format!("file reader failed: {err}")))
+                            return Err(TaskFailure::failed(format!("file reader failed: {err}")));
                         }
                     }
                 }
                 Err(err) => {
                     let _ = sender_result;
-                    return Err(TaskFailure::failed(err.to_string()));
+                    return Err(TaskFailure::failed(crate::services::s3::describe_error(
+                        &err, &config,
+                    )));
                 }
             }
         }
-        if kind == "folder" {
-            if let Some(prefix) = mega_folder_prefix(&config, record, &download.files) {
-                progress.set_s3_key(Some(format!("{prefix}/")));
-            }
+        if kind == "folder"
+            && let Some(prefix) = mega_folder_prefix(&config, record, &download.files)
+        {
+            progress.set_s3_key(Some(format!("{prefix}/")));
         }
         progress.set_mega(Some(MegaProgress {
             process_state: "completed".into(),
@@ -1109,15 +1125,15 @@ impl TaskManager {
             if Uuid::parse_str(&name).is_err() {
                 continue;
             }
-            if let Some(running) = self.inner.tokens.read().unwrap().get(&name) {
-                if !running.token.is_cancelled() {
-                    continue;
-                }
+            if let Some(running) = self.inner.tokens.read().unwrap().get(&name)
+                && !running.token.is_cancelled()
+            {
+                continue;
             }
-            if let Ok(Some(record)) = self.inner.db.get_task(&name).await {
-                if record.status_enum().is_active() {
-                    continue;
-                }
+            if let Ok(Some(record)) = self.inner.db.get_task(&name).await
+                && record.status_enum().is_active()
+            {
+                continue;
             }
             let age = entry
                 .metadata()
@@ -1132,13 +1148,13 @@ impl TaskManager {
             match std::fs::remove_dir_all(&path) {
                 Ok(()) => {
                     info!(task_id = %name, "removed stale MEGA temporary directory");
-                    if let Ok(Some(record)) = self.inner.db.get_task(&name).await {
-                        if record.temp_dir.is_some() {
-                            if let Some(progress) = self.inner.progress.get(&name) {
-                                progress.clear_temp();
-                            }
-                            let _ = self.inner.db.clear_task_temp(&name).await;
+                    if let Ok(Some(record)) = self.inner.db.get_task(&name).await
+                        && record.temp_dir.is_some()
+                    {
+                        if let Some(progress) = self.inner.progress.get(&name) {
+                            progress.clear_temp();
                         }
+                        let _ = self.inner.db.clear_task_temp(&name).await;
                     }
                 }
                 Err(err) => {

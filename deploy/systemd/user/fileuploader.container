@@ -2,12 +2,11 @@
 # Install:
 #   mkdir -p ~/.config/containers/systemd
 #   cp deploy/systemd/user/fileuploader.container ~/.config/containers/systemd/
+#   mkdir -p ~/.config/fileuploader
+#   cp .env.example ~/.config/fileuploader/fileuploader.env   # then edit APP_KEY/S3
 #   systemctl --user daemon-reload
 #   systemctl --user start fileuploader.service
 #   loginctl enable-linger "$USER"
-#
-# The container image is public on GHCR. S3 credentials are configured in the
-# Web UI, not embedded here.
 
 [Unit]
 Description=FileUploader (HTTP/MEGA streaming to S3)
@@ -20,30 +19,31 @@ ContainerName=fileuploader
 Image=ghcr.io/yusgsysh/fileuploader:latest
 Pull=newer
 AutoUpdate=registry
-
+EnvironmentFile=%h/.config/fileuploader/fileuploader.env
 PublishPort=8080:8080
-
 Volume=fileuploader-data:/app/data:U
 Volume=fileuploader-mega-tmp:/app/tmp/mega:U
-
-Environment=APP_HOST=0.0.0.0
-Environment=APP_PORT=8080
-Environment=DATA_DIR=/app/data
-Environment=DATABASE_URL=sqlite:///app/data/fileuploader.db
-Environment=STATIC_DIR=/app/static
+Environment=SERVER_HOST=0.0.0.0
+Environment=SERVER_PORT=8080
+Environment=APP_ENV=production
+Environment=APP_DEBUG=false
+Environment=DB_CONNECTION=sqlite
+Environment=DATABASE_URL=sqlite:///app/data/fileuploader.db?mode=rwc&journal_mode=wal&synchronous=normal
+Environment=SESSION_DRIVER=database
+Environment=CACHE_STORE=memory
+Environment=QUEUE_CONNECTION=sync
+Environment=FEATURE_STORE=memory
+Environment=WORKFLOW_STORE=memory
 Environment=MEGA_HOME=/app/data/mega-home
 Environment=MEGA_TEMP_DIR=/app/tmp/mega
-Environment=MEGA_AUTO_START_SERVER=true
 Environment=SEED_DEFAULT_S3=false
 Environment=TZ=UTC
 Environment=RUST_LOG=info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn
-
 HealthCmd=curl -fsS http://127.0.0.1:8080/healthz
 HealthInterval=20s
 HealthTimeout=5s
 HealthRetries=5
 HealthStartPeriod=25s
-
 NoNewPrivileges=true
 DropCapability=ALL
 PidsLimit=256
@@ -52,7 +52,7 @@ PidsLimit=256
 Restart=always
 RestartSec=5
 TimeoutStartSec=300
-TimeoutStopSec=30
+TimeoutStopSec=40
 MemoryMax=1G
 CPUQuota=200%
 TasksMax=256

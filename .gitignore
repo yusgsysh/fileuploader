@@ -2,7 +2,7 @@
 /target/
 **/*.rs.bk
 
-# Frontend
+# Node / Vite
 /frontend/node_modules/
 /frontend/dist/
 /frontend/.vite/
@@ -10,16 +10,31 @@
 /frontend/vite.config.js
 /frontend/vite.config.d.ts
 
+# Frontend build served by Laravel
+/public/assets/
+/public/index.html
+/public/favicon.svg
+
 # Runtime data
 /data/*
 !/data/.gitkeep
 /tmp/*
 !/tmp/.gitkeep
+/storage/app/*
+!/storage/app/.gitkeep
+/storage/logs/*
+!/storage/logs/.gitkeep
+/storage/framework/
 
-# Environment and logs
+# Environment and local state
 .env
 .env.local
+.env.*.local
+
 *.log
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
 # Editors / OS
 .DS_Store

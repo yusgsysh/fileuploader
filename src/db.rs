@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     FromRow, Row, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use std::{str::FromStr, time::Duration};
 
@@ -170,6 +170,11 @@ const TASK_COLUMNS: &str = r#"
 
 impl Store {
     pub async fn connect(database_url: &str) -> Result<Self> {
+        if let Some(path) = crate::support::config::sqlite_file_path(database_url)
+            && let Some(parent) = path.parent()
+        {
+            crate::support::config::create_private_dir(parent)?;
+        }
         let options = SqliteConnectOptions::from_str(database_url)
             .with_context(|| format!("invalid DATABASE_URL: {database_url}"))?
             .create_if_missing(true)
@@ -184,6 +189,13 @@ impl Store {
             .connect_with(options)
             .await
             .context("failed to open SQLite database")?;
+        Self::from_pool(pool).await
+    }
+
+    /// Build the store around a pool that Laravel already manages. Using the
+    /// framework's pool keeps the store on the same database (and, in tests, on
+    /// the same per-test database) as the models and sessions.
+    pub async fn from_pool(pool: SqlitePool) -> Result<Self> {
         let store = Self { pool };
         store.init_schema().await?;
         store.restrict_database_permissions();
@@ -541,7 +553,7 @@ impl Store {
 
     pub async fn get_task(&self, id: &str) -> Result<Option<TaskRecord>> {
         let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?");
-        let row = sqlx::query_as::<_, TaskRow>(&sql)
+        let row = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -550,7 +562,7 @@ impl Store {
 
     pub async fn list_tasks(&self, limit: i64) -> Result<Vec<TaskRecord>> {
         let sql = format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at DESC LIMIT ?");
-        let rows = sqlx::query_as::<_, TaskRow>(&sql)
+        let rows = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(sql))
             .bind(limit.clamp(1, 1000))
             .fetch_all(&self.pool)
             .await?;
@@ -560,7 +572,7 @@ impl Store {
     pub async fn list_active_tasks(&self) -> Result<Vec<TaskRecord>> {
         let sql =
             format!("SELECT {TASK_COLUMNS} FROM tasks WHERE status IN ('pending', 'running')");
-        let rows = sqlx::query_as::<_, TaskRow>(&sql)
+        let rows = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(sql))
             .fetch_all(&self.pool)
             .await?;
         Ok(rows.into_iter().map(Into::into).collect())

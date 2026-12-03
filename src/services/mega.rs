@@ -10,8 +10,8 @@ use chrono::Utc;
 use tokio::{
     io::AsyncReadExt,
     process::Command,
-    sync::{mpsc, Mutex},
-    time::{interval, sleep, timeout, MissedTickBehavior},
+    sync::{Mutex, mpsc},
+    time::{MissedTickBehavior, interval, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -100,7 +100,8 @@ impl MegaService {
             return Err(MegaError::UnsafePath("invalid task id".into()));
         }
         let base = PathBuf::from(&settings.mega_temp_dir);
-        crate::config::create_private_dir(&base).map_err(|e| MegaError::Io(e.to_string()))?;
+        crate::support::config::create_private_dir(&base)
+            .map_err(|e| MegaError::Io(e.to_string()))?;
         Ok(base.join(task_id))
     }
 
@@ -256,10 +257,10 @@ impl MegaService {
         self.check_executable(&settings.mega_get_path)
             .map_err(MegaError::NotInstalled)?;
         let _guard = self.start_lock.lock().await;
-        if let Ok(whoami) = self.whoami(settings).await {
-            if whoami.server_running {
-                return Ok(());
-            }
+        if let Ok(whoami) = self.whoami(settings).await
+            && whoami.server_running
+        {
+            return Ok(());
         }
         if !settings.mega_auto_start_server {
             return Err(MegaError::ServerNotRunning);
@@ -268,7 +269,7 @@ impl MegaService {
     }
 
     async fn start_server(&self, settings: &AppSettings) -> Result<(), MegaError> {
-        crate::config::create_private_dir(Path::new(&settings.mega_home))
+        crate::support::config::create_private_dir(Path::new(&settings.mega_home))
             .map_err(|e| MegaError::ServerStart(e.to_string()))?;
         let log_path = Path::new(&settings.mega_home).join("server.log");
         let stdout = std::fs::OpenOptions::new()
@@ -305,10 +306,10 @@ impl MegaService {
         );
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
-            if let Ok(whoami) = self.whoami(settings).await {
-                if whoami.server_running {
-                    return Ok(());
-                }
+            if let Ok(whoami) = self.whoami(settings).await
+                && whoami.server_running
+            {
+                return Ok(());
             }
             sleep(Duration::from_millis(400)).await;
         }
@@ -339,7 +340,8 @@ impl MegaService {
             std::fs::remove_dir_all(&task_dir)
                 .map_err(|e| MegaError::Io(format!("cannot clear task directory: {e}")))?;
         }
-        crate::config::create_private_dir(&task_dir).map_err(|e| MegaError::Io(e.to_string()))?;
+        crate::support::config::create_private_dir(&task_dir)
+            .map_err(|e| MegaError::Io(e.to_string()))?;
         progress.set_temp(Some(path_string(&task_dir)), false, 0);
 
         enforce_global_limit(settings)?;
@@ -965,7 +967,7 @@ fn collect_files(task_dir: &Path) -> Result<Vec<MegaFile>, MegaError> {
                 _ => {
                     return Err(MegaError::UnsafePath(
                         "downloaded file has an unsafe relative path".into(),
-                    ))
+                    ));
                 }
             }
         }
@@ -1050,11 +1052,7 @@ pub fn temp_usage(root: &Path) -> (i64, usize) {
 }
 
 fn directory_total(root: &Path) -> i64 {
-    if !root.exists() {
-        0
-    } else {
-        dir_size(root)
-    }
+    if !root.exists() { 0 } else { dir_size(root) }
 }
 
 fn enforce_global_limit(settings: &AppSettings) -> Result<(), MegaError> {

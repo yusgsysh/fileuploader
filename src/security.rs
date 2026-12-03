@@ -405,11 +405,7 @@ pub fn filename_from_url(url: &Url) -> Option<String> {
     let last = url.path_segments()?.rfind(|s| !s.is_empty())?;
     let decoded = percent_decode_str(last).decode_utf8().ok()?;
     let name = sanitize_filename(&decoded);
-    if name == "download" {
-        None
-    } else {
-        Some(name)
-    }
+    if name == "download" { None } else { Some(name) }
 }
 
 /// Normalize an S3 object key. Rejects traversal and absolute paths. The
