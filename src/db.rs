@@ -303,6 +303,7 @@ impl Store {
             "#,
             "CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)",
+            "CREATE INDEX IF NOT EXISTS idx_tasks_pending_upload ON tasks(s3_upload_id) WHERE s3_upload_id IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_history_task ON task_history(task_id, attempt)",
         ];
         for sql in statements {
@@ -610,6 +611,18 @@ impl Store {
     pub async fn list_active_tasks(&self) -> Result<Vec<TaskRecord>> {
         let sql =
             format!("SELECT {TASK_COLUMNS} FROM tasks WHERE status IN ('pending', 'running')");
+        let rows = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(sql))
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
+    /// Tasks that still own an S3 multipart upload ID. Used at startup to
+    /// abort uploads left behind by a crash, without scanning the task list.
+    pub async fn list_tasks_with_pending_upload(&self) -> Result<Vec<TaskRecord>> {
+        let sql = format!(
+            "SELECT {TASK_COLUMNS} FROM tasks WHERE s3_upload_id IS NOT NULL ORDER BY created_at ASC"
+        );
         let rows = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(sql))
             .fetch_all(&self.pool)
             .await?;

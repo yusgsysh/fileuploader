@@ -71,8 +71,17 @@ pub async fn mega_test(
     request: Request,
 ) -> laravel::Result<Json<MegaTestResult>> {
     let settings = settings.snapshot().await;
-    let payload = crate::http::json::<OptionalMegaTest>(&request)
-        .unwrap_or_else(|_| OptionalMegaTest::default());
+    // The body is optional, but a non-empty malformed body should not be
+    // silently treated as an empty test.
+    let has_body = request
+        .content()
+        .map(|body| !body.as_ref().is_empty())
+        .unwrap_or(false);
+    let payload = if has_body {
+        crate::http::json::<OptionalMegaTest>(&request)?
+    } else {
+        OptionalMegaTest::default()
+    };
 
     Ok(Json(
         mega_service.test(&settings, payload.url.as_deref()).await,
@@ -85,10 +94,13 @@ pub async fn healthz(store: Inject<Store>) -> (StatusCode, Json<serde_json::Valu
         .await
     {
         Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
-        Err(error) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "status": "error", "detail": error.to_string() })),
-        ),
+        Err(error) => {
+            tracing::warn!(%error, "health check database query failed");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "status": "error", "detail": "database unavailable" })),
+            )
+        }
     }
 }
 

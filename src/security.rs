@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -165,12 +165,47 @@ pub fn is_forbidden_ip(ip: IpAddr) -> bool {
                 return is_forbidden_ip(IpAddr::V4(mapped));
             }
             let segments = v6.segments();
+            // 6to4 (2002:V4HI:V4LO::/48) embeds an IPv4 address. Decode it so
+            // a public-looking IPv6 literal cannot reach 127.0.0.1 or IMDS.
+            if segments[0] == 0x2002 {
+                let embedded = Ipv4Addr::new(
+                    (segments[1] >> 8) as u8,
+                    segments[1] as u8,
+                    (segments[2] >> 8) as u8,
+                    segments[2] as u8,
+                );
+                return is_forbidden_ip(IpAddr::V4(embedded));
+            }
+            // Teredo (2001:0000::/32) carries both a server and an obfuscated
+            // client IPv4 address. Either one may be the SSRF target.
+            if segments[0] == 0x2001 && segments[1] == 0 {
+                let server = Ipv4Addr::new(
+                    (segments[2] >> 8) as u8,
+                    segments[2] as u8,
+                    (segments[3] >> 8) as u8,
+                    segments[3] as u8,
+                );
+                let client = Ipv4Addr::from(!(((segments[6] as u32) << 16) | segments[7] as u32));
+                if is_forbidden_ip(IpAddr::V4(server)) || is_forbidden_ip(IpAddr::V4(client)) {
+                    return true;
+                }
+            }
             // Only global unicast (2000::/3) is accepted. This rejects
             // documentation, discard, 6bone and other special-purpose blocks.
             if (segments[0] & 0xe000) != 0x2000 {
                 return true;
             }
             if segments[0] == 0x2001 && segments[1] == 0x0db8 {
+                return true;
+            }
+            // ORCHID / ORCHIDv2 and the benchmarking prefix are not globally
+            // routable destinations.
+            if segments[0] == 0x2001
+                && (segments[1] & 0xfff0 == 0x0010 || segments[1] & 0xfff0 == 0x0020)
+            {
+                return true;
+            }
+            if segments[0] == 0x2001 && segments[1] == 0x0002 && segments[2] == 0 {
                 return true;
             }
             if segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0 {
@@ -504,11 +539,18 @@ mod tests {
             "::1",
             "fd00::1",
             "fe80::1",
+            // 6to4 tunnel names for loopback, RFC1918 and IMDS.
+            "2002:7f00:1::",
+            "2002:a00:1::",
+            "2002:a9fe:a9fe::",
+            // Teredo with an obfuscated 127.0.0.1 client address.
+            "2001:0:4136:e378:8000:63bf:80ff:fffe",
         ] {
             assert!(is_forbidden_ip(ip.parse().unwrap()), "{ip}");
         }
         assert!(!is_forbidden_ip("1.1.1.1".parse().unwrap()));
         assert!(!is_forbidden_ip("2606:4700:4700::1111".parse().unwrap()));
+        assert!(!is_forbidden_ip("2002:808:808::".parse().unwrap()));
     }
 
     #[test]

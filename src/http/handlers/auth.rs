@@ -54,13 +54,24 @@ pub async fn setup(
         .map_err(|message| AppError::bad_request(message.to_string()))?;
 
     let password = hash::make(&request.password).await?;
-    let user = create!(User {
+    let user = match create!(User {
         name: username.clone(),
         username: username.clone(),
         email: None::<String>,
         password,
     })
-    .await?;
+    .await
+    {
+        Ok(user) => user,
+        Err(err) => {
+            // Another request may have won the setup race between the count
+            // above and this insert (the username column is unique).
+            if User::query().count().await.unwrap_or(0) > 0 {
+                return Err(AppError::conflict("管理员账号已存在，请直接登录").into());
+            }
+            return Err(err);
+        }
+    };
 
     auth.login(&user).await?;
 
@@ -137,9 +148,14 @@ pub async fn update_password(
         return Err(AppError::Unauthorized("请先登录".into()).into());
     };
 
+    let limit = Limit::per_minute(5);
+    let limit_key = format!("password:{}", user.id);
+    rate_limit::check(&limit_key, limit).await??;
     if !verify_credentials(&user, &request.current_password).await {
+        rate_limit::hit(&limit_key, limit).await?;
         return Err(AppError::Unauthorized("当前密码不正确".into()).into());
     }
+    rate_limit::clear(&limit_key).await?;
 
     legacy_auth::validate_credentials(&user.username, request.new_password.as_str())
         .map_err(|message| AppError::bad_request(message.to_string()))?;

@@ -10,6 +10,7 @@ use std::{
 
 use axum::http::header::{HeaderName, HeaderValue};
 use bytes::BytesMut;
+use futures_util::FutureExt;
 use tokio::{
     fs::File,
     io::AsyncReadExt,
@@ -395,6 +396,7 @@ impl TaskManager {
                     Some("Cancelled by user".into()),
                 )
                 .await;
+            self.inner.progress.remove(id);
         } else {
             self.inner
                 .db
@@ -417,6 +419,14 @@ impl TaskManager {
             return Err(AppError::conflict("Task is still active"));
         }
         let settings = self.inner.settings.read().await.clone();
+        let queued = self.inner.db.count_nonterminal().await?;
+        let hard_limit =
+            settings.max_queued_tasks + settings.max_http_tasks + settings.max_mega_tasks;
+        if queued >= hard_limit {
+            return Err(AppError::TooManyRequests(format!(
+                "Task queue is full ({queued} pending/running tasks). Wait for tasks to finish or raise the queue limit."
+            )));
+        }
         if let Some(upload_id) = record.s3_upload_id.clone()
             && let Some(config) = self.inner.db.get_s3_config(&record.s3_config_id).await?
             && let Err(err) = self
@@ -585,7 +595,16 @@ impl TaskManager {
         );
         let manager = self.clone();
         tokio::spawn(async move {
-            manager.run_task(id, token, run_id).await;
+            let result = std::panic::AssertUnwindSafe(manager.run_task(id.clone(), token, run_id))
+                .catch_unwind()
+                .await;
+            if result.is_err() {
+                warn!(task_id = %id, "task runner panicked; releasing its slot");
+            }
+            // Always release the token slot, including early returns and
+            // panics inside a task pipeline. The run id keeps a retry that
+            // started in the meantime from being removed.
+            manager.remove_runner(&id, run_id);
         });
     }
 
@@ -600,19 +619,27 @@ impl TaskManager {
         };
         let record = match self.inner.db.get_task(&id).await {
             Ok(Some(record)) => record,
-            Ok(None) => return,
+            Ok(None) => {
+                self.inner.progress.remove(&id);
+                return;
+            }
             Err(err) => {
                 warn!(task_id = %id, error = %err, "failed to load queued task");
+                self.inner.progress.remove(&id);
                 return;
             }
         };
         if record.status_enum().is_terminal() {
+            self.inner.progress.remove(&id);
             return;
         }
-        let source = match record.resolved() {
-            Some(source) => source,
-            None => ResolvedSource::Http,
-        };
+        let source = record.resolved().unwrap_or_else(|| {
+            if record.source_type.eq_ignore_ascii_case("mega") {
+                ResolvedSource::Mega
+            } else {
+                ResolvedSource::Http
+            }
+        });
         let source_gate = match source {
             ResolvedSource::Http => self.inner.gates.http.clone(),
             ResolvedSource::Mega => self.inner.gates.mega.clone(),
@@ -700,6 +727,7 @@ impl TaskManager {
                     Some(message.to_string()),
                 )
                 .await;
+            self.inner.progress.remove(id);
         } else {
             let _ = self
                 .inner
@@ -765,6 +793,10 @@ impl TaskManager {
         progress
             .set_status_awaited(status, stage, error.clone())
             .await;
+        // The final state is now durable. Drop the in-memory state and its
+        // per-task writer so completed tasks do not accumulate for the life of
+        // the process; detail/list requests fall back to the database row.
+        self.inner.progress.remove(&record.id);
         if let Err(err) = self
             .inner
             .db
@@ -1166,7 +1198,7 @@ impl TaskManager {
 
     async fn cleanup_orphan_multipart(&self) {
         let settings = self.inner.settings.read().await.clone();
-        let tasks = match self.inner.db.list_tasks(1000).await {
+        let tasks = match self.inner.db.list_tasks_with_pending_upload().await {
             Ok(tasks) => tasks,
             Err(err) => {
                 warn!(error = %err, "could not scan tasks for orphan multipart uploads");

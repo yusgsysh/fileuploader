@@ -48,7 +48,7 @@ Laravel for Rust
 | `src/db.rs` | Narrow SQLite data-access layer for high-frequency task state |
 | `frontend/` | React SPA source; the build is served from `public/` |
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the reasoning behind the data-access split.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the reasoning behind the data-access split. The engineering audit, known limitations, and the performance work are recorded in [docs/AUDIT.md](docs/AUDIT.md).
 
 ## Requirements
 

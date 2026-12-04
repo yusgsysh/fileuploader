@@ -45,9 +45,12 @@ walkdir = "2"
 tempfile = "3"
 
 [profile.release]
-opt-level = 2
-# The workload is I/O-bound; full LTO and single-codegen-unit compilation only
-# add build time without a measurable runtime benefit.
-lto = false
-codegen-units = 16
+# Maximum runtime optimisation, as requested. Fat LTO and a single codegen unit
+# make linking noticeably slower than the previous I/O-bound-oriented profile,
+# but produce the fastest and smallest binary.
+opt-level = 3
+lto = "fat"
+codegen-units = 1
 strip = "symbols"
+# panic = "abort" is deliberately not set: TaskManager uses catch_unwind to
+# release a task slot if a runner panics.

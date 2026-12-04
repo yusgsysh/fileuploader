@@ -329,7 +329,10 @@ impl AppSettings {
         if !(60..=30 * 24 * 60 * 60).contains(&self.task_timeout_secs) {
             return Err("Task timeout must be between 60 seconds and 30 days".into());
         }
-        if self.mega_get_path.trim().is_empty() || self.mega_server_path.trim().is_empty() {
+        if self.mega_get_path.trim().is_empty()
+            || self.mega_server_path.trim().is_empty()
+            || self.mega_whoami_path.trim().is_empty()
+        {
             return Err("MEGA executable paths cannot be empty".into());
         }
         if self.mega_home.trim().is_empty() || self.mega_temp_dir.trim().is_empty() {

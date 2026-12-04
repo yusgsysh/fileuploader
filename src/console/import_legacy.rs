@@ -82,13 +82,8 @@ pub async fn import_legacy(
 }
 
 async fn copy_tables(connection: &mut sqlx::SqliteConnection) -> laravel::Result<()> {
-    for statement in [
-        "INSERT OR IGNORE INTO main.settings SELECT * FROM legacy.settings",
-        "INSERT OR IGNORE INTO main.s3_configs SELECT * FROM legacy.s3_configs",
-        "INSERT OR IGNORE INTO main.tasks SELECT * FROM legacy.tasks",
-        "INSERT OR IGNORE INTO main.task_history SELECT * FROM legacy.task_history",
-    ] {
-        sqlx::query(statement).execute(&mut *connection).await?;
+    for table in ["settings", "s3_configs", "tasks", "task_history"] {
+        copy_table(connection, table).await?;
     }
 
     let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM main.users")
@@ -109,4 +104,85 @@ async fn copy_tables(connection: &mut sqlx::SqliteConnection) -> laravel::Result
     }
 
     Ok(())
+}
+
+/// Copy the columns that exist in both schemas. `SELECT *` breaks as soon as
+/// either side gains a column, and silently mis-maps if column order differs.
+async fn copy_table(connection: &mut sqlx::SqliteConnection, table: &str) -> laravel::Result<()> {
+    let legacy_columns: Vec<String> = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(
+        format!("SELECT name FROM pragma_table_info('{table}', 'legacy') ORDER BY cid"),
+    ))
+    .fetch_all(&mut *connection)
+    .await?;
+    let main_columns: Vec<String> = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
+        "SELECT name FROM pragma_table_info('{table}', 'main') ORDER BY cid"
+    )))
+    .fetch_all(&mut *connection)
+    .await?;
+    let columns: Vec<String> = legacy_columns
+        .into_iter()
+        .filter(|column| main_columns.contains(column))
+        .collect();
+    if columns.is_empty() {
+        return Ok(());
+    }
+    let list = columns
+        .iter()
+        .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql =
+        format!("INSERT OR IGNORE INTO main.{table} ({list}) SELECT {list} FROM legacy.{table}");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Connection, SqliteConnection};
+
+    #[tokio::test]
+    async fn copies_only_columns_present_in_both_schemas() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let legacy_path = temp.path().join("legacy.db");
+
+        let mut legacy =
+            SqliteConnection::connect(&format!("sqlite://{}?mode=rwc", legacy_path.display()))
+                .await
+                .expect("legacy db");
+        sqlx::query("CREATE TABLE tasks (id TEXT, url TEXT, extra TEXT)")
+            .execute(&mut legacy)
+            .await
+            .expect("legacy schema");
+        sqlx::query("INSERT INTO tasks VALUES ('1', 'https://example.com/a', 'ignored')")
+            .execute(&mut legacy)
+            .await
+            .expect("legacy row");
+        legacy.close().await.expect("close legacy");
+
+        let mut main = SqliteConnection::connect("sqlite::memory:")
+            .await
+            .expect("main db");
+        sqlx::query("CREATE TABLE tasks (id TEXT, url TEXT)")
+            .execute(&mut main)
+            .await
+            .expect("main schema");
+        sqlx::query("ATTACH DATABASE ? AS legacy")
+            .bind(format!("file:{}?mode=ro", legacy_path.display()))
+            .execute(&mut main)
+            .await
+            .expect("attach");
+
+        copy_table(&mut main, "tasks").await.expect("copy");
+
+        let (id, url): (String, String) = sqlx::query_as("SELECT id, url FROM main.tasks")
+            .fetch_one(&mut main)
+            .await
+            .expect("copied row");
+        assert_eq!(id, "1");
+        assert_eq!(url, "https://example.com/a");
+    }
 }

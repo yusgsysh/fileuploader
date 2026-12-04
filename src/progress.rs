@@ -514,12 +514,7 @@ impl ProgressHandle {
 
     pub fn part_completed(&self, part: PartInfo) {
         let mut parts = self.inner.parts.write().unwrap();
-        if let Some(existing) = parts.iter_mut().find(|p| p.part_number == part.part_number) {
-            *existing = part;
-        } else {
-            parts.push(part);
-            parts.sort_by_key(|p| p.part_number);
-        }
+        insert_part(&mut parts, part);
     }
 
     pub fn emit_now(&self) {
@@ -538,6 +533,7 @@ impl ProgressHandle {
         let uploaded = self.inner.uploaded.load(Ordering::Relaxed);
         let speed = *self.inner.speed.read().unwrap();
         let mut parts = self.inner.parts.read().unwrap().clone();
+        let parts_completed = parts.len();
         // Keep SSE and detail payloads bounded even for 10,000-part uploads.
         if parts.len() > 100 {
             parts.drain(0..parts.len() - 100);
@@ -570,7 +566,7 @@ impl ProgressHandle {
             upload_progress,
             overall_progress,
             eta_secs,
-            parts_completed: self.inner.parts.read().unwrap().len(),
+            parts_completed,
             parts_total,
             parts,
             mega,
@@ -675,6 +671,16 @@ impl ProgressHandle {
     }
 }
 
+fn insert_part(parts: &mut Vec<PartInfo>, part: PartInfo) {
+    // Parts normally arrive in order, so this is an O(1) append in the common
+    // case. Out-of-order completions use a binary search instead of re-sorting
+    // the whole vector for every part.
+    match parts.binary_search_by_key(&part.part_number, |p| p.part_number) {
+        Ok(index) => parts[index] = part,
+        Err(index) => parts.insert(index, part),
+    }
+}
+
 fn record_to_dto(
     task: &TaskRecord,
     progress: &ProgressDto,
@@ -774,4 +780,33 @@ fn estimate_eta(
 
 pub fn timestamp() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(number: i32, size: i64) -> PartInfo {
+        PartInfo {
+            part_number: number,
+            size,
+            etag: Some(format!("etag-{number}")),
+            status: "uploaded".into(),
+        }
+    }
+
+    #[test]
+    fn parts_stay_sorted_and_deduplicated() {
+        let mut parts = Vec::new();
+        insert_part(&mut parts, part(3, 30));
+        insert_part(&mut parts, part(1, 10));
+        insert_part(&mut parts, part(2, 20));
+        insert_part(&mut parts, part(2, 25));
+
+        assert_eq!(
+            parts.iter().map(|p| p.part_number).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(parts[1].size, 25);
+    }
 }

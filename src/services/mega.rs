@@ -14,7 +14,7 @@ use tokio::{
     time::{MissedTickBehavior, interval, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use walkdir::WalkDir;
 
 use crate::{
@@ -337,7 +337,8 @@ impl MegaService {
             // A fresh attempt may reuse a completed directory, but a partial
             // directory from an earlier attempt must never be mixed with a new
             // mega-get run.
-            std::fs::remove_dir_all(&task_dir)
+            tokio::fs::remove_dir_all(&task_dir)
+                .await
                 .map_err(|e| MegaError::Io(format!("cannot clear task directory: {e}")))?;
         }
         crate::support::config::create_private_dir(&task_dir)
@@ -385,6 +386,7 @@ impl MegaService {
         let mut percentage = None;
         let mut tail: Vec<String> = Vec::new();
         let mut tick_count = 0u64;
+        let mut last_size = 0i64;
         let mut mega_progress = MegaProgress {
             process_state: "running".into(),
             temp_dir: Some(path_string(&task_dir)),
@@ -415,17 +417,22 @@ impl MegaService {
                 }
                 _ = ticker.tick() => {
                     tick_count += 1;
-                    let size = dir_size(&task_dir);
-                    progress.set_temp_bytes(size);
-                    progress.set_downloaded(size.max(0) as u64);
-                    mega_progress.temp_bytes = size;
+                    // Walking a large share costs one stat per file. The UI
+                    // only needs byte progress twice per second, so sample the
+                    // tree every other tick instead of every 500 ms.
+                    if tick_count.is_multiple_of(2) || last_size == 0 {
+                        last_size = dir_size(&task_dir);
+                        progress.set_temp_bytes(last_size);
+                        progress.set_downloaded(last_size.max(0) as u64);
+                    }
+                    mega_progress.temp_bytes = last_size;
                     mega_progress.percentage = percentage;
                     progress.set_mega(Some(mega_progress.clone()));
-                    if settings.mega_max_task_bytes > 0 && size > settings.mega_max_task_bytes {
+                    if settings.mega_max_task_bytes > 0 && last_size > settings.mega_max_task_bytes {
                         exit = MegaExit::Limit(MegaError::TaskDiskLimit(settings.mega_max_task_bytes));
                         break;
                     }
-                    if tick_count.is_multiple_of(8)
+                    if tick_count.is_multiple_of(16)
                         && settings.mega_temp_max_bytes > 0
                         && directory_total(Path::new(&settings.mega_temp_dir)) > settings.mega_temp_max_bytes
                     {
@@ -467,7 +474,7 @@ impl MegaService {
                 if let Err(err) = self.cancel_server_transfers(settings, &task_dir).await {
                     warn!(error = %err, "failed to cancel server-side MEGA transfer");
                 }
-                let _ = std::fs::remove_dir_all(&task_dir);
+                let _ = tokio::fs::remove_dir_all(&task_dir).await;
                 progress.set_mega(None);
                 return Err(MegaError::Cancelled);
             }
@@ -475,7 +482,7 @@ impl MegaService {
                 if let Err(cancel_err) = self.cancel_server_transfers(settings, &task_dir).await {
                     warn!(error = %cancel_err, "failed to cancel server-side MEGA transfer");
                 }
-                let _ = std::fs::remove_dir_all(&task_dir);
+                let _ = tokio::fs::remove_dir_all(&task_dir).await;
                 progress.set_mega(None);
                 return Err(err);
             }
@@ -492,7 +499,7 @@ impl MegaService {
             } else {
                 detail
             };
-            let _ = std::fs::remove_dir_all(&task_dir);
+            let _ = tokio::fs::remove_dir_all(&task_dir).await;
             progress.set_mega(None);
             return Err(MegaError::Process(detail));
         }
@@ -500,23 +507,23 @@ impl MegaService {
         let size = dir_size(&task_dir);
         let files = collect_files(&task_dir)?;
         if files.is_empty() {
-            let _ = std::fs::remove_dir_all(&task_dir);
+            let _ = tokio::fs::remove_dir_all(&task_dir).await;
             return Err(MegaError::NoFiles);
         }
         let total = sum_sizes(&files)?;
         if settings.mega_max_task_bytes > 0 && total > settings.mega_max_task_bytes {
-            let _ = std::fs::remove_dir_all(&task_dir);
+            let _ = tokio::fs::remove_dir_all(&task_dir).await;
             return Err(MegaError::TaskDiskLimit(settings.mega_max_task_bytes));
         }
         if settings.max_file_bytes > 0 && total > settings.max_file_bytes {
-            let _ = std::fs::remove_dir_all(&task_dir);
+            let _ = tokio::fs::remove_dir_all(&task_dir).await;
             return Err(MegaError::Process(format!(
                 "downloaded file exceeds the configured file size limit of {} bytes",
                 settings.max_file_bytes
             )));
         }
         let marker = Self::marker_path(&task_dir);
-        std::fs::write(
+        tokio::fs::write(
             &marker,
             format!(
                 "completed_at={}\nfiles={}\nbytes={}\n",
@@ -525,6 +532,7 @@ impl MegaService {
                 total
             ),
         )
+        .await
         .map_err(|e| MegaError::Io(format!("cannot write completion marker: {e}")))?;
         progress.set_temp(Some(path_string(&task_dir)), true, size);
         progress.set_downloaded(total.max(0) as u64);
@@ -556,49 +564,8 @@ impl MegaService {
         settings: &AppSettings,
         root: &Path,
     ) -> Result<usize, String> {
-        let transfers_bin = sibling_executable(&settings.mega_get_path, "mega-transfers");
-        let output = timeout(
-            Duration::from_secs(12),
-            Command::new(&transfers_bin)
-                .arg("--output-cols=TAG,DESTINYPATH")
-                .arg("--col-separator=|")
-                .arg("--path-display-size=4096")
-                .arg("--only-downloads")
-                .env("HOME", &settings.mega_home)
-                .output(),
-        )
-        .await
-        .map_err(|_| "mega-transfers timed out".to_string())?
-        .map_err(|e| format!("cannot run mega-transfers: {e}"))?;
-        let text = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let expected = root.to_string_lossy();
-        let mut tags = Vec::new();
-        for line in text.lines() {
-            let Some((tag, destination)) = line.trim().split_once('|') else {
-                continue;
-            };
-            if tag.eq_ignore_ascii_case("TAG") || tag.is_empty() {
-                continue;
-            }
-            if destination.contains(expected.as_ref()) {
-                tags.push(tag.trim().to_string());
-            }
-        }
-        for tag in &tags {
-            let _ = timeout(
-                Duration::from_secs(12),
-                Command::new(&transfers_bin)
-                    .arg("-c")
-                    .arg(tag)
-                    .env("HOME", &settings.mega_home)
-                    .output(),
-            )
-            .await;
-        }
+        let tags = self.transfer_tags(settings, root).await?;
+        self.cancel_transfer_tags(settings, &tags).await?;
         Ok(tags.len())
     }
 
@@ -610,6 +577,21 @@ impl MegaService {
         settings: &AppSettings,
         task_dir: &Path,
     ) -> Result<(), String> {
+        let tags = self.transfer_tags(settings, task_dir).await?;
+        if tags.is_empty() {
+            // Do not fall back to cancelling every transfer under the temp
+            // root: a different task's transfer may still be running.
+            debug!(dir = %task_dir.display(), "no server-side transfer matched this task");
+            return Ok(());
+        }
+        self.cancel_transfer_tags(settings, &tags).await
+    }
+
+    async fn transfer_tags(
+        &self,
+        settings: &AppSettings,
+        root: &Path,
+    ) -> Result<Vec<String>, String> {
         let transfers_bin = sibling_executable(&settings.mega_get_path, "mega-transfers");
         let output = timeout(
             Duration::from_secs(12),
@@ -629,34 +611,39 @@ impl MegaService {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        let expected = task_dir.to_string_lossy();
         let mut tags = Vec::new();
         for line in text.lines() {
             let Some((tag, destination)) = line.trim().split_once('|') else {
                 continue;
             };
-            if tag.eq_ignore_ascii_case("TAG") || tag.is_empty() {
+            let tag = tag.trim();
+            if tag.is_empty() || tag.eq_ignore_ascii_case("TAG") {
                 continue;
             }
-            if destination.contains(expected.as_ref()) {
-                tags.push(tag.trim().to_string());
+            if destination_in_root(destination, root) {
+                tags.push(tag.to_string());
             }
         }
-        // If the listing format differs, cancel only transfers whose
-        // destination is under the app temp root. This never touches manual
-        // MEGAcmd transfers elsewhere.
+        tags.sort();
+        tags.dedup();
+        Ok(tags)
+    }
+
+    async fn cancel_transfer_tags(
+        &self,
+        settings: &AppSettings,
+        tags: &[String],
+    ) -> Result<(), String> {
         if tags.is_empty() {
-            let _ = self
-                .cancel_orphan_downloads(settings, Path::new(&settings.mega_temp_dir))
-                .await?;
             return Ok(());
         }
+        let transfers_bin = sibling_executable(&settings.mega_get_path, "mega-transfers");
         for tag in tags {
             let result = timeout(
                 Duration::from_secs(12),
                 Command::new(&transfers_bin)
                     .arg("-c")
-                    .arg(&tag)
+                    .arg(tag)
                     .env("HOME", &settings.mega_home)
                     .output(),
             )
@@ -1065,6 +1052,27 @@ fn enforce_global_limit(settings: &AppSettings) -> Result<(), MegaError> {
     Ok(())
 }
 
+/// Whether a `mega-transfers` destination belongs to `root`. Uses path
+/// components (not a string prefix) so `/tmp/mega/task-1` never matches
+/// `/tmp/mega/task-10`.
+fn destination_in_root(destination: &str, root: &Path) -> bool {
+    let raw = destination.trim().trim_matches(['"', '\'']);
+    if raw.is_empty() {
+        return false;
+    }
+    let candidate = Path::new(raw);
+    if candidate == root || candidate.starts_with(root) {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(candidate),
+        std::fs::canonicalize(root),
+    ) {
+        (Ok(candidate), Ok(root)) => candidate == root || candidate.starts_with(&root),
+        _ => false,
+    }
+}
+
 fn sibling_executable(path: &str, sibling: &str) -> PathBuf {
     let path = Path::new(path);
     if path.components().count() > 1 {
@@ -1088,10 +1096,11 @@ fn path_string(path: &Path) -> String {
 }
 
 pub async fn cleanup_task_dir(task_dir: &Path) -> Result<(), String> {
-    if !task_dir.exists() {
-        return Ok(());
+    match tokio::fs::remove_dir_all(task_dir).await {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.to_string()),
     }
-    std::fs::remove_dir_all(task_dir).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1116,5 +1125,15 @@ mod tests {
             Some("user@example.com".into())
         );
         assert_eq!(extract_account("Not logged in"), None);
+    }
+
+    #[test]
+    fn matches_only_transfers_inside_the_task_directory() {
+        let root = Path::new("/tmp/mega/task-1");
+        assert!(destination_in_root("/tmp/mega/task-1/file.bin", root));
+        assert!(destination_in_root("/tmp/mega/task-1", root));
+        assert!(!destination_in_root("/tmp/mega/task-10/file.bin", root));
+        assert!(!destination_in_root("/tmp/mega/other/file.bin", root));
+        assert!(!destination_in_root("", root));
     }
 }
