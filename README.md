@@ -225,6 +225,7 @@ The workflow uses the repository `GITHUB_TOKEN` with `packages: write`.
 | Uploads abort at the first part | S3 endpoint must allow multipart upload; some proxies cap request size |
 | MEGA tasks fail with "mega-get was not found" | MEGAcmd is missing; use the provided image or set `MEGA_GET_PATH` |
 | Login returns 419 | Send the CSRF token; the bundled SPA does this automatically |
+| Browser shows `400 Bad Request` / "host isn't trusted" | Set `APP_URL` to the exact public URL, such as `http://SERVER_IP:8080` or `https://your-domain`, then restart |
 | Health check fails | `curl -v http://127.0.0.1:8080/healthz`; the check only verifies the process and SQLite |
 
 ## License

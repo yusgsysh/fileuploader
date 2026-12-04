@@ -35,7 +35,21 @@ pub fn configure() -> ApplicationBuilder {
                 .routes(routes::health::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let app_host = url::Url::parse(&config.app.url)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .unwrap_or_else(|| "localhost".to_string());
+
+            // Trust the public host, its subdomains, and loopback. Loopback keeps
+            // the container health check working when APP_URL is a public domain.
+            middleware.trust_hosts([
+                app_host.clone(),
+                format!("*.{app_host}"),
+                "localhost".to_string(),
+                "127.0.0.1".to_string(),
+                "[::1]".to_string(),
+            ]);
             middleware.append(security_headers);
         })
         .with_errors(|errors, _| {
