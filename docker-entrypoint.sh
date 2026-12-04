@@ -44,6 +44,24 @@ case "$DB_URL" in
         ;;
 esac
 
+# A stable APP_KEY encrypts session cookies. Generate one on first start and
+# keep it on the data volume, so a fresh deployment needs no manual setup and a
+# restart keeps existing sessions valid.
+if [ -z "${APP_KEY:-}" ]; then
+    APP_KEY_FILE="${APP_KEY_FILE:-/app/data/app.key}"
+    if [ -s "$APP_KEY_FILE" ]; then
+        APP_KEY="$(cat "$APP_KEY_FILE")"
+    else
+        APP_KEY="base64:$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+        (umask 077; printf '%s\n' "$APP_KEY" > "$APP_KEY_FILE") || {
+            echo "ERROR: cannot create the application key at $APP_KEY_FILE" >&2
+            exit 1
+        }
+        echo "Generated APP_KEY in $APP_KEY_FILE"
+    fi
+    export APP_KEY
+fi
+
 # The binary embeds its migrations; running them before the server starts keeps
 # a fresh volume ready and is idempotent on an existing one.
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then

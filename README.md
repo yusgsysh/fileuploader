@@ -63,8 +63,6 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the reasonin
 
 ```bash
 cp .env.example .env
-# Required: generate a key and put it in .env as APP_KEY=base64:...
-openssl rand -base64 32
 docker compose up -d --build
 ```
 
@@ -84,7 +82,6 @@ Data lives in the `fileuploader_data` volume (`/app/data`: SQLite, MEGA session)
 
 ```bash
 cp .env.example .env
-# set APP_KEY, then:
 podman build --layers -f Containerfile -t fileuploader:local .
 podman run -d --name fileuploader \
   -p 8080:8080 \
@@ -102,7 +99,7 @@ All runtime configuration is environment based. The important groups are:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `APP_KEY` | — (required) | Encrypts cookies and sessions. Never commit it. |
+| `APP_KEY` | auto-generated | Encrypts cookies and sessions. The container creates `/app/data/app.key` on first start; set it explicitly to share a key. |
 | `APP_URL` | `http://localhost:8080` | Optional public URL for absolute links; host trust is controlled by `TRUSTED_HOSTS` |
 | `SERVER_HOST` / `SERVER_PORT` | `0.0.0.0` / `8080` | Listen address |
 | `TRUSTED_HOSTS` | `*` | Accepted Host values; `*` works by IP or domain without `APP_URL` |
@@ -220,7 +217,7 @@ The workflow uses the repository `GITHUB_TOKEN` with `packages: write`.
 
 | Symptom | Check |
 | --- | --- |
-| Container exits at startup with an `APP_KEY` error | Set `APP_KEY=base64:...` in `.env` |
+| A request reports `no application encryption key` | The data volume is not writable, so `/app/data/app.key` could not be created; fix the volume permissions |
 | `S3 Test` says DNS error | Container DNS/outbound network; this is not a credential problem. Try `getent hosts <endpoint-host>` in the container |
 | `S3 Test` says 403 | Access key permissions, bucket policy, or region |
 | Uploads abort at the first part | S3 endpoint must allow multipart upload; some proxies cap request size |

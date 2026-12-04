@@ -22,8 +22,6 @@ The container listens on `0.0.0.0:8080`, runs `tini`, executes `fileuploader mig
 
 ```bash
 cp .env.example .env
-# Required: set APP_KEY
-openssl rand -base64 32     # prefix the output with base64:
 docker compose up -d --build
 ```
 
@@ -78,7 +76,7 @@ For a system-wide service use `deploy/systemd/system/fileuploader.container` and
 
 | Variable | Notes |
 | --- | --- |
-| `APP_KEY` | Required. `base64:` + 32 random bytes. Changing it invalidates sessions and encrypted cookies. |
+| `APP_KEY` | Optional in the container: generated on first start at `/app/data/app.key`. Set it explicitly to share a key between instances. Changing it invalidates sessions and encrypted cookies. |
 | `APP_URL` | Optional. Used for absolute URL generation; host trust is controlled by `TRUSTED_HOSTS`, which defaults to `*`. |
 | `SERVER_HOST` / `SERVER_PORT` | `0.0.0.0` / `8080` in containers. |
 | `DATABASE_URL` | Keep it on the `/app/data` volume. |
