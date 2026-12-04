@@ -79,13 +79,15 @@ For a system-wide service use `deploy/systemd/system/fileuploader.container` and
 | Variable | Notes |
 | --- | --- |
 | `APP_KEY` | Required. `base64:` + 32 random bytes. Changing it invalidates sessions and encrypted cookies. |
-| `APP_URL` | Public URL. Set it to the HTTPS URL behind a reverse proxy. |
+| `APP_URL` | Optional. Used for absolute URL generation; host trust is controlled by `TRUSTED_HOSTS`, which defaults to `*`. |
 | `SERVER_HOST` / `SERVER_PORT` | `0.0.0.0` / `8080` in containers. |
 | `DATABASE_URL` | Keep it on the `/app/data` volume. |
 | `SESSION_SECURE_COOKIE` | Set `true` when served over HTTPS. |
 | `SESSION_SAME_SITE` | `lax` by default; `strict` is stricter but can surprise external links. |
 
 If the application is behind a TLS-terminating proxy, set the proxy network in `src/app.rs` with `middleware.trust_proxies([...])`, or trust the immediate proxy with `"*"` when it is the only hop. Without this, generated URLs and `request.ip()` see the proxy.
+
+The Host header is accepted from any host by default (`TRUSTED_HOSTS=*`), so the instance works by IP, LAN name, or domain without changing `APP_URL`. In a hardened deployment, set `TRUSTED_HOSTS` to a comma-separated list such as `app.example.com,*.example.com`.
 
 ## Reverse proxy
 

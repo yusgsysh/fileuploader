@@ -35,21 +35,21 @@ pub fn configure() -> ApplicationBuilder {
                 .routes(routes::health::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, config| {
-            let app_host = url::Url::parse(&config.app.url)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
-                .unwrap_or_else(|| "localhost".to_string());
+        .with_middleware(|middleware, _config| {
+            // Self-hosted instances are opened by IP, LAN name, or a domain that
+            // may differ from APP_URL. Trust any Host by default; deployments that
+            // sit behind a known hostname may restrict this with TRUSTED_HOSTS.
+            let hosts: Vec<String> = std::env::var("TRUSTED_HOSTS")
+                .unwrap_or_else(|_| "*".to_string())
+                .split(',')
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
 
-            // Trust the public host, its subdomains, and loopback. Loopback keeps
-            // the container health check working when APP_URL is a public domain.
-            middleware.trust_hosts([
-                app_host.clone(),
-                format!("*.{app_host}"),
-                "localhost".to_string(),
-                "127.0.0.1".to_string(),
-                "[::1]".to_string(),
-            ]);
+            if !hosts.is_empty() {
+                middleware.trust_hosts(hosts);
+            }
             middleware.append(security_headers);
         })
         .with_errors(|errors, _| {
