@@ -19,9 +19,6 @@ curl http://localhost:8080/healthz
 docker compose logs -f fileuploader
 ```
 
-Data lives in the `fileuploader_data` volume (`/app/data`: SQLite, MEGA session, generated
-`app.key`) and the `fileuploader_mega_tmp` volume (`/app/tmp/mega`).
-
 ## Configuration
 
 Runtime configuration is environment-only. **[`.env.example`](.env.example) is the complete
@@ -96,30 +93,10 @@ in `X-XSRF-TOKEN`). `/api/*` errors always use:
 
 Live progress is `GET /api/events` (SSE).
 
-## Deployment and migration
+## Deployment, backup and migration
 
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). To import the pre-rewrite SQLite database, stop the
-old process and run:
-
-```bash
-docker compose exec -u app fileuploader \
-  fileuploader:import-legacy --legacy=/app/data/legacy-fileuploader.db
-```
-
-The import is idempotent and does not overwrite existing rows; an old PBKDF2 administrator
-password is upgraded to Bcrypt on first login.
-
-## Troubleshooting
-
-| Symptom | Check |
-| --- | --- |
-| `S3 Test` reports a DNS error | Container DNS/egress, not credentials: `getent hosts <endpoint-host>` |
-| `S3 Test` reports 403 | Access key permissions, bucket policy, or region |
-| Upload aborts at the first part | The endpoint/proxy must allow multipart upload |
-| MEGA task says `mega-get was not found` | MEGAcmd is missing; use the image or set `MEGA_GET_PATH` |
-| Login returns 419 | Send the CSRF token; the bundled SPA does this |
-| `400 Bad Request` / untrusted host | Relax or extend `TRUSTED_HOSTS` |
-| Health check fails | `curl -v http://127.0.0.1:8080/healthz`; it checks the process and SQLite |
+Volumes, Compose/Podman/systemd, backups, the legacy import, and troubleshooting are documented in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## License
 
