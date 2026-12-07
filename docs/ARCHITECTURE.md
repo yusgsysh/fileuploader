@@ -17,6 +17,15 @@ Laravel owns the request lifecycle. Handlers validate, delegate, and return a re
 services do not depend on handlers or on Laravel request state. `src/services/s3.rs` is the only
 file that imports `aws-sdk-s3`, and `tests/contract.rs` enforces that boundary.
 
+## Why this stack
+
+Laravel for Rust owns routing, sessions, authentication, validation, migrations, console, and SSE.
+Four pieces stay custom because the framework abstractions hide what the product needs: `reqwest`
+byte streams with `Range` resume (the framework HTTP client is request/response), `aws-sdk-s3`
+multipart with per-part progress and abort (the filesystem disk API hides parts), the official
+`mega-get` process (there is no mature native client), and the narrow SQLx store for high-frequency
+task rows.
+
 ## Why the narrow SQLite layer
 
 A running task rewrites its row several times per second: stage, counters, upload ID, object key,
