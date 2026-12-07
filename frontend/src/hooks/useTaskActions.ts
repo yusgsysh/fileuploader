@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, ApiError, queryKeys } from "@/lib/api";
-import type { Task, TaskDetail } from "@/types";
+import type { DownloadMode, Task, TaskDetail } from "@/types";
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : "请求失败，请稍后再试";
@@ -64,15 +64,37 @@ export function useTaskActions() {
     }
   };
 
+  const download = useMutation({
+    mutationFn: ({ id, mode }: { id: string; mode: DownloadMode }) =>
+      api.getDownloadLink(id, mode),
+    onSuccess: (link) => {
+      if (link.mode === "presign") {
+        // The signed URL is served with an attachment disposition, so the
+        // browser downloads the file without leaving the SPA.
+        window.location.assign(link.url);
+        return;
+      }
+      void navigator.clipboard.writeText(link.url).then(
+        () => toast.success("公开下载链接已复制"),
+        () => toast.error("当前环境无法访问剪贴板"),
+      );
+    },
+    onError: (error) =>
+      toast.error("生成下载链接失败", { description: errorMessage(error) }),
+  });
+
   const busyId =
     (cancel.isPending ? cancel.variables : undefined) ??
     (retry.isPending ? retry.variables : undefined) ??
-    (remove.isPending ? remove.variables : undefined);
+    (remove.isPending ? remove.variables : undefined) ??
+    (download.isPending ? download.variables?.id : undefined);
 
   return {
     cancel: (id: string) => cancel.mutate(id),
     retry: (id: string) => retry.mutate(id),
     deleteTask,
+    download: (id: string, mode: DownloadMode = "presign") =>
+      download.mutate({ id, mode }),
     busyId,
   };
 }

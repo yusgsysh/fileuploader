@@ -218,6 +218,7 @@ fn build_config(
             AppError::bad_request(format!("Invalid default object path: {error}"))
         })?
     };
+    let public_base_url = validate_public_base_url(&input.public_base_url)?;
     let metadata = validate_metadata(&input.metadata)?;
     let name = if input.name.trim().is_empty() {
         if !endpoint.is_empty() {
@@ -246,6 +247,7 @@ fn build_config(
         secret_key,
         bucket,
         default_prefix,
+        public_base_url,
         path_style: input.path_style,
         use_tls: input.use_tls,
         metadata_json: serde_json::to_string(&metadata)
@@ -273,6 +275,35 @@ fn validate_bucket(bucket: &str) -> Result<(), AppError> {
     }
 
     Ok(())
+}
+
+/// Public links are built by appending the object key, so the base must be an
+/// absolute HTTP(S) URL without a query or fragment.
+fn validate_public_base_url(value: &str) -> Result<String, AppError> {
+    let value = value.trim().trim_end_matches('/');
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    if value.len() > 2048 {
+        return Err(AppError::bad_request("Public base URL is too long"));
+    }
+    let url = Url::parse(value)
+        .map_err(|_| AppError::bad_request("Public base URL is not a valid URL"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(AppError::bad_request(
+            "Public base URL must use HTTP or HTTPS",
+        ));
+    }
+    if url.host_str().is_none() {
+        return Err(AppError::bad_request("Public base URL has no host"));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(AppError::bad_request(
+            "Public base URL must not contain a query string or fragment",
+        ));
+    }
+
+    Ok(value.to_string())
 }
 
 fn validate_metadata(

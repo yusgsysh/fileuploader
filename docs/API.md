@@ -31,6 +31,7 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
 | `GET` | `/api/tasks` | yes | Newest first; `limit` is clamped to `1..=1000` (default 200) |
 | `POST` | `/api/tasks` | yes | Create a transfer; `201` with the task DTO |
 | `GET` | `/api/tasks/{id}` | yes | Task DTO plus `history[]` |
+| `GET` | `/api/tasks/{id}/download` | yes | Download link for a completed task: `mode=presign` (default) or `public`, `expires` seconds |
 | `DELETE` | `/api/tasks/{id}` | yes | Delete; abort an in-flight multipart upload, remove temp files; `204` |
 | `POST` | `/api/tasks/{id}/cancel` | yes | Request cancellation |
 | `POST` | `/api/tasks/{id}/retry` | yes | Requeue a failed/cancelled task |
@@ -57,6 +58,11 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
 - `AppSettings` in `src/models/mod.rs` defines the settings fields; `AppSettings::validate` is the
   single validator. Boundary values are tested in `tests/contract.rs`.
 - `GET /api/s3/buckets` uses the default configuration when `config_id` is omitted.
+- `GET /api/tasks/{id}/download` returns `{url, mode, filename, expires_at}`. `presign` signs a
+  temporary S3 GET URL (1 hour by default; `expires` is clamped to 60 seconds..7 days) with an
+  attachment filename. `public` builds a permanent URL from the S3 configuration's
+  `public_base_url` and returns no `expires_at`. Multi-object (MEGA folder) tasks have no single
+  presigned link; `public` returns the prefix URL.
 - `POST /api/s3/test` accepts `{"config_id":"default"}` or `{"config":{"...full configuration..."}}`.
 - `GET /api/system/status` includes the runtime limits and MEGA temporary-directory usage;
   `GET /api/system/mega/status` includes a human-readable message.

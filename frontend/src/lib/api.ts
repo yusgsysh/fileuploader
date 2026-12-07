@@ -3,6 +3,8 @@ import type {
   AuthStatus,
   BucketInfo,
   CreateTaskInput,
+  DownloadLink,
+  DownloadMode,
   MegaStatus,
   MegaTestResult,
   S3Config,
@@ -99,6 +101,10 @@ export const api = {
     request<Task>(`/tasks/${id}/retry`, { method: "POST" }),
   deleteTask: (id: string) =>
     request<void>(`/tasks/${id}`, { method: "DELETE" }),
+  getDownloadLink: (id: string, mode: DownloadMode = "presign", expires = 3600) =>
+    request<DownloadLink>(
+      `/tasks/${id}/download?mode=${mode}&expires=${Math.max(60, expires)}`,
+    ),
 
   getSettings: () => request<AppSettings>("/settings"),
   updateSettings: (settings: AppSettings) =>

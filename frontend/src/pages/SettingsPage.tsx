@@ -599,6 +599,7 @@ interface ConfigFormState {
   secret_key: string;
   bucket: string;
   default_prefix: string;
+  public_base_url: string;
   path_style: boolean;
   use_tls: boolean;
   metadata_text: string;
@@ -613,6 +614,7 @@ const emptyConfig: ConfigFormState = {
   secret_key: "",
   bucket: "",
   default_prefix: "",
+  public_base_url: "",
   path_style: false,
   use_tls: true,
   metadata_text: "",
@@ -643,6 +645,7 @@ function S3Settings() {
       secret_key: "",
       bucket: config.bucket,
       default_prefix: config.default_prefix,
+      public_base_url: config.public_base_url,
       path_style: config.path_style,
       use_tls: config.use_tls,
       metadata_text: Object.entries(config.metadata)
@@ -662,6 +665,7 @@ function S3Settings() {
     secret_key: form.secret_key || undefined,
     bucket: form.bucket,
     default_prefix: form.default_prefix,
+    public_base_url: form.public_base_url,
     path_style: form.path_style,
     use_tls: form.use_tls,
     metadata: parseHeadersJson(form.metadata_text),
@@ -804,6 +808,9 @@ function S3Settings() {
                         <span>区域 {config.region}</span>
                         <span>存储桶 {config.bucket || "—"}</span>
                         <span>前缀 {config.default_prefix || "—"}</span>
+                        <span className="break-all">
+                          公开 URL {config.public_base_url || "—"}
+                        </span>
                         <span>更新于 {formatDate(config.updated_at)}</span>
                       </div>
                     </div>
@@ -942,6 +949,17 @@ function S3Settings() {
                   placeholder="downloads/archive"
                   spellCheck={false}
                 />
+              </Field>
+              <Field label="公开访问基础 URL">
+                <Input
+                  value={form.public_base_url}
+                  onChange={(event) => setForm({ ...form, public_base_url: event.target.value })}
+                  placeholder="https://cdn.example.com/downloads"
+                  spellCheck={false}
+                />
+                <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                  可选。用于生成永久公开下载链接，会直接拼接对象 Key。留空表示不提供公开链接。
+                </p>
               </Field>
               <Field label="自定义元数据">
                 <Textarea

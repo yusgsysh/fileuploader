@@ -4,7 +4,10 @@ use laravel::http::NoContent;
 use laravel::prelude::*;
 
 use crate::{
-    models::{CreateTaskRequest, SourceType, TaskDetailDto, TaskDto},
+    error::AppError,
+    models::{
+        CreateTaskRequest, DownloadLinkDto, DownloadMode, SourceType, TaskDetailDto, TaskDto,
+    },
     services::task_manager::TaskManager,
 };
 
@@ -73,6 +76,12 @@ pub struct ListQuery {
     pub limit: Option<i64>,
 }
 
+#[laravel::query]
+pub struct DownloadQuery {
+    pub mode: Option<String>,
+    pub expires: Option<i64>,
+}
+
 pub async fn index(
     manager: Inject<TaskManager>,
     Query(query): Query<ListQuery>,
@@ -97,6 +106,30 @@ pub async fn show(
     Params(id): Params<String>,
 ) -> laravel::Result<Json<TaskDetailDto>> {
     Ok(Json(manager.task_detail(task_id(&id)?).await?))
+}
+
+/// Return a link that a browser can use without S3 credentials. Presigned URLs
+/// are temporary and signed on demand; public URLs need `public_base_url` on the
+/// task's S3 configuration.
+pub async fn download(
+    manager: Inject<TaskManager>,
+    Params(id): Params<String>,
+    Query(query): Query<DownloadQuery>,
+) -> laravel::Result<Json<DownloadLinkDto>> {
+    let mode = query
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("presign");
+    let mode = DownloadMode::parse(mode)
+        .ok_or_else(|| AppError::bad_request("Download mode must be presign or public"))?;
+    let seconds = query.expires.unwrap_or(3600).clamp(60, 7 * 24 * 60 * 60) as u64;
+    let link = manager
+        .download_link(task_id(&id)?, mode, std::time::Duration::from_secs(seconds))
+        .await?;
+
+    Ok(Json(link))
 }
 
 pub async fn cancel(

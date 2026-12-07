@@ -9,10 +9,12 @@ use aws_credential_types::Credentials;
 use aws_sdk_s3::{
     Client,
     config::{Region, RequestChecksumCalculation, ResponseChecksumValidation},
+    presigning::PresigningConfig,
     primitives::ByteStream,
     types::{CompletedMultipartUpload, CompletedPart},
 };
 use bytes::Bytes;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
@@ -224,6 +226,31 @@ impl S3Service {
             .collect::<Vec<_>>();
         buckets.sort();
         Ok(buckets)
+    }
+
+    /// Build a signed GET URL for one object. The browser can fetch the URL
+    /// without credentials until it expires. Signing happens locally, so no
+    /// network request is made here.
+    pub async fn presign_get(
+        &self,
+        cfg: &S3ConfigRecord,
+        bucket: &str,
+        key: &str,
+        expires: Duration,
+        filename: Option<&str>,
+    ) -> Result<String, S3Error> {
+        let client = self.client(cfg)?;
+        let presigning = PresigningConfig::expires_in(expires)
+            .map_err(|error| S3Error::Config(format!("Invalid presigned URL expiry: {error}")))?;
+        let mut builder = client.get_object().bucket(bucket).key(key);
+        if let Some(filename) = filename.filter(|name| !name.trim().is_empty()) {
+            builder = builder.response_content_disposition(attachment_disposition(filename));
+        }
+        let request = builder
+            .presigned(presigning)
+            .await
+            .map_err(|error| S3Error::Failed(format!("Presigning GET failed: {error}")))?;
+        Ok(request.uri().to_string())
     }
 
     async fn object_metadata(
@@ -949,4 +976,114 @@ fn normalize_endpoint(cfg: &S3ConfigRecord) -> Result<Option<String>, S3Error> {
         ));
     }
     Ok(Some(with_scheme.trim_end_matches('/').to_string()))
+}
+
+/// Characters left unescaped in object-key path segments and URL parameters.
+const URL_SAFE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// Build the permanent URL for an object from the configuration's public base
+/// URL (for example a CDN or an S3 website endpoint). `None` means public links
+/// are not configured.
+pub fn public_object_url(cfg: &S3ConfigRecord, key: &str) -> Option<String> {
+    let base = cfg.public_base_url.trim().trim_end_matches('/');
+    let key = key.trim_start_matches('/');
+    if base.is_empty() || key.is_empty() {
+        return None;
+    }
+    let encoded = key
+        .split('/')
+        .map(|segment| utf8_percent_encode(segment, URL_SAFE).to_string())
+        .collect::<Vec<_>>()
+        .join("/");
+    Some(format!("{base}/{encoded}"))
+}
+
+fn attachment_disposition(filename: &str) -> String {
+    let cleaned: String = filename
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let cleaned = cleaned.trim();
+    let cleaned = if cleaned.is_empty() {
+        "download"
+    } else {
+        cleaned
+    };
+    let fallback: String = cleaned
+        .chars()
+        .map(|character| {
+            if character.is_ascii_graphic() && character != '"' && character != '\\' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let encoded = utf8_percent_encode(cleaned, URL_SAFE).to_string();
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(public_base_url: &str) -> S3ConfigRecord {
+        S3ConfigRecord {
+            id: "test".into(),
+            name: "Test".into(),
+            endpoint: String::new(),
+            region: "us-east-1".into(),
+            access_key: "key".into(),
+            secret_key: "secret".into(),
+            bucket: "bucket".into(),
+            default_prefix: String::new(),
+            public_base_url: public_base_url.into(),
+            path_style: false,
+            use_tls: true,
+            metadata_json: "{}".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn public_url_appends_the_encoded_key_to_the_base() {
+        let cfg = config("https://cdn.example.com/media/");
+        assert_eq!(
+            public_object_url(&cfg, "reports/2026/quarter one.pdf").as_deref(),
+            Some("https://cdn.example.com/media/reports/2026/quarter%20one.pdf")
+        );
+        assert_eq!(
+            public_object_url(&cfg, "folder/").as_deref(),
+            Some("https://cdn.example.com/media/folder/")
+        );
+    }
+
+    #[test]
+    fn public_url_is_absent_without_a_base_url() {
+        assert!(public_object_url(&config(""), "file.bin").is_none());
+        assert!(public_object_url(&config("   "), "file.bin").is_none());
+        assert!(public_object_url(&config("https://cdn.example.com"), "").is_none());
+    }
+
+    #[test]
+    fn public_url_encodes_reserved_characters() {
+        let cfg = config("https://cdn.example.com");
+        assert_eq!(
+            public_object_url(&cfg, "a#b/c?d/e%f.txt").as_deref(),
+            Some("https://cdn.example.com/a%23b/c%3Fd/e%25f.txt")
+        );
+    }
+
+    #[test]
+    fn attachment_disposition_is_header_safe() {
+        let header = attachment_disposition("报告 \"final\"\n.bin");
+        assert!(!header.contains('\n'));
+        assert!(!header.contains("\"final\""));
+        assert!(header.ends_with("filename*=UTF-8''%E6%8A%A5%E5%91%8A%20%22final%22.bin"));
+    }
 }

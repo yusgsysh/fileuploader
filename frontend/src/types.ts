@@ -137,6 +137,7 @@ export interface S3Config {
   access_key: string;
   bucket: string;
   default_prefix: string;
+  public_base_url: string;
   path_style: boolean;
   use_tls: boolean;
   metadata: Record<string, string>;
@@ -153,6 +154,7 @@ export interface S3ConfigInput {
   secret_key?: string;
   bucket: string;
   default_prefix: string;
+  public_base_url: string;
   path_style: boolean;
   use_tls: boolean;
   metadata: Record<string, string>;
@@ -168,6 +170,15 @@ export interface S3TestResult {
   message: string;
   bucket_count?: number | null;
   latency_ms: number;
+}
+
+export type DownloadMode = "presign" | "public";
+
+export interface DownloadLink {
+  url: string;
+  mode: DownloadMode;
+  filename: string;
+  expires_at?: string | null;
 }
 
 export interface TaskCounts {

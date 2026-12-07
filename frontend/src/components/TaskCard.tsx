@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ChevronRight, RotateCcw, Trash2, XCircle } from "lucide-react";
+import { ChevronRight, Download, RotateCcw, Trash2, XCircle } from "lucide-react";
 import type { Task } from "@/types";
 import { FileIcon } from "@/components/FileIcon";
 import { StatusBadge, SourceBadge } from "@/components/StatusBadge";
@@ -18,17 +18,20 @@ export function TaskCard({
   onCancel,
   onRetry,
   onDelete,
+  onDownload,
   busy,
 }: {
   task: Task;
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
+  onDownload: (id: string) => void;
   busy?: boolean;
 }) {
   const active = task.status === "running" || task.status === "pending";
   const terminal = !active;
   const canRetry = task.status === "failed" || task.status === "cancelled";
+  const canDownload = task.status === "completed" && Boolean(task.s3_key);
 
   return (
     <div
@@ -78,6 +81,19 @@ export function TaskCard({
               <span className="hidden shrink-0 sm:inline">{timeAgo(task.created_at)}</span>
             </div>
             <div className="flex items-center gap-1">
+              {canDownload ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => onDownload(task.id)}
+                  title="生成临时下载链接并下载"
+                  className="text-slate-600 hover:text-emerald-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">下载</span>
+                </Button>
+              ) : null}
               {active ? (
                 <Button
                   size="sm"

@@ -190,6 +190,7 @@ export function TasksPage() {
               onCancel={actions.cancel}
               onRetry={actions.retry}
               onDelete={actions.deleteTask}
+              onDownload={actions.download}
             />
           ))}
         </div>

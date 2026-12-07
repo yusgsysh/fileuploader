@@ -65,6 +65,11 @@ The **Test** button distinguishes DNS, connection, timeout, credential, signatur
 errors, and always reports a DNS failure as a network problem, never as bad credentials. S3
 secrets are write-only through the API: responses expose `secret_set`, never the secret.
 
+Completed tasks can be downloaded directly. The UI asks the backend for a temporary presigned
+S3 GET link, or for a permanent public link when the configuration has a **public base URL**
+(`S3_PUBLIC_BASE_URL` or Settings). The public base is an HTTP(S) URL — for example a CDN in
+front of the bucket — and the object key is appended to it.
+
 ## MEGA
 
 Public share links need no account. The backend runs `mega-get --ignore-quota-warn <link>
