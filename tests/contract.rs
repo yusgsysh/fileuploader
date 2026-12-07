@@ -340,6 +340,52 @@ fn the_s3_sdk_stays_in_its_adapter() {
 }
 
 #[test]
+fn dependencies_come_from_crates_io_only() {
+    let lock = repo_file("Cargo.lock");
+    let sources: Vec<&str> = lock
+        .lines()
+        .filter_map(|line| line.strip_prefix("source = "))
+        .collect();
+    assert!(!sources.is_empty(), "Cargo.lock has no package sources");
+    for source in sources {
+        assert_eq!(
+            source, "\"registry+https://github.com/rust-lang/crates.io-index\"",
+            "only crates.io sources are allowed; found {source}"
+        );
+    }
+
+    let manifest = repo_file("Cargo.toml");
+    assert!(
+        !manifest.contains("git ="),
+        "Cargo.toml must not depend on git sources"
+    );
+    assert!(
+        !manifest.contains("[patch."),
+        "Cargo.toml must not patch dependencies"
+    );
+}
+
+#[test]
+fn unsafe_code_is_confined_to_mega_process_signals() {
+    for file in rust_sources() {
+        let source = fs::read_to_string(&file).expect("read rust source");
+        let blocks = source.match_indices("unsafe {").count();
+        if blocks == 0 {
+            continue;
+        }
+        assert!(
+            file.ends_with("src/services/mega.rs"),
+            "{} contains unsafe code; only the MEGA process-group kill may use it",
+            file.display()
+        );
+        assert_eq!(
+            blocks, 1,
+            "src/services/mega.rs must keep exactly one unsafe block"
+        );
+    }
+}
+
+#[test]
 fn secrets_are_not_logged() {
     let markers = ["tracing::", "println!", "eprintln!", "dbg!"];
     let secret_words = [
