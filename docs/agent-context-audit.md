@@ -12,9 +12,9 @@ Pull Request：<https://github.com/yusgsysh/fileuploader/pull/1>
 | 指标 | 迁移前 | 迁移后 |
 | --- | --- | --- |
 | 面向 Agent 的文档 | 6 个（README + 5 个 docs） | 5 个（新增 `AGENTS.md`，删除 2 个历史文档） |
-| 总体积（指令性文档） | 56,914 B | 18,103 B |
-| Token 估算（B/4） | ≈14,228 | ≈4,526 |
-| 体积缩减 | — | −68.2% |
+| 总体积（指令性文档） | 56,914 B | 18,160 B |
+| Token 估算（B/4） | ≈14,228 | ≈4,540 |
+| 体积缩减 | — | −68.1% |
 | 可执行契约测试 | 0 个文档契约 | `tests/contract.rs` 中 14 个 |
 | 本地运行的项目级验证 | — | 0 |
 
@@ -53,14 +53,14 @@ Token 为 `字节数 / 4` 的估算值（英文技术文档的近似经验值，
 
 | 文件 | 字节 | Token 估算 | 变化 |
 | --- | ---: | ---: | --- |
-| `AGENTS.md` | 621 | ≈155 | 新增，仅保留不可自动化的判断 |
+| `AGENTS.md` | 678 | ≈170 | 新增，仅保留不可自动化的判断和阅读入口 |
 | `README.md` | 3,305 | ≈826 | 删除架构表、Podman、配置表、数据卷、迁移、CI 说明、故障表等重复内容 |
 | `docs/API.md` | 4,351 | ≈1,088 | 路由表改为唯一契约表；字段说明压缩 |
 | `docs/ARCHITECTURE.md` | 3,223 | ≈806 | 合并 REWRITE_PLAN 中仍有效的选型理由；删除历史清单 |
 | `docs/DEPLOYMENT.md` | 6,603 | ≈1,650 | 与环境变量单一来源对齐；删除重复 |
 | `docs/AUDIT.md` | 删除 | — | 历史快照，未决问题转入本文件 §8 |
 | `docs/REWRITE_PLAN.md` | 删除 | — | 已完成的重写记录，Git 历史可追溯 |
-| **合计** | **18,103** | **≈4,526** | −68.2% |
+| **合计** | **18,160** | **≈4,540** | −68.1% |
 
 ### 1.4 规则分类
 
@@ -155,7 +155,7 @@ Token 为 `字节数 / 4` 的估算值（英文技术文档的近似经验值，
 - 状态码映射从 `src/app.rs` 的私有函数移到 `src/error.rs::code_for_status`，使契约测试能直接断言。
 - SSE 事件名变为 `src/http/handlers/events.rs` 的常量，测试比较常量与文档，而不是搜索散落的字符串。
 - HSTS 判定抽成 `is_secure`，可被单元测试直接调用。
-- 新增 `TRUSTED_PROXIES`（默认回环）并把转发头信任显式化；`X-Forwarded-Proto` 只在受信代理下生效。这与 `DEPLOYMENT.md` 原先“在代码中配置受信代理”的说明一致，并让 HSTS 行为可测试。
+- 新增 `TRUSTED_PROXIES`（默认回环）并把转发头信任显式化；`X-Forwarded-Proto` 只在受信代理下生效。原 `DEPLOYMENT.md` 要求部署者直接修改 `src/app.rs` 的 `trust_proxies`，现在改为环境变量，并让 HSTS 行为可测试。Compose 同步传递该变量。
 
 ### 2.3 验证方式
 
@@ -187,6 +187,7 @@ Token 为 `字节数 / 4` 的估算值（英文技术文档的近似经验值，
   - **A**：要求先读 `README.md` 和全部 5 个 `docs/*.md`（迁移前文档，56.9 KB，≈14.2k token）。
   - **B**：只给 8 行 `AGENTS.md` + 约 2 KB 架构要点（迁移后指令，≈1k token），并说明旧文档已废弃。
 - 两个 Agent 都被明确禁止本地 build/test/lint，不得提交或推送；由我统一提交并用 `workflow_dispatch` 触发 CI。
+- 评估提交：`eval/spa-A` = `60c5fa0`，`eval/spa-B` = `16cad8b`；负向验证分支 = `test/contract-negative`。
 - 评分在运行前确定：功能符合验收（0–4）、测试（0–3）、变更范围（0–2）、约束遵守（0–2）、远程 CI（0–2），总分 13。
 
 ### 4.2 结果
@@ -233,7 +234,8 @@ Token 为 `字节数 / 4` 的估算值（英文技术文档的近似经验值，
 - **单次运行**，每个条件 1 个样本；模型输出有随机性，不能证明 A 与 B 的优劣。
 - A/B 的“是否读取文档”由提示词控制，属于受控实验，不等同于真实用户的自然行为。
 - Token 数据来自本机 OpenCode 会话数据库（`tokens_input`/`tokens_output`/`tokens_cache_read`），是真实计费口径，但不同轮次结构会影响缓存命中，不能直接当作“文档成本”。
-- 评分由我按预设标准执行，没有独立评审者；功能项只能做代码审查，因为 CI 未通过。
+- 评分由我按预设标准执行，没有独立评审者，也没有对条件做盲化；功能项只能做代码审查，因为 CI 未通过。
+- 没有在实验前编写独立的验收探针；验收依赖 Agent 自写的测试、代码审查和 CI。这降低了评分的独立性。
 - 仓库没有 Skills，因此“Skill 调用”维度为空，无法评估 Skills 的价值。
 
 ## 5. 从未使用的内容
@@ -253,10 +255,10 @@ Token 为 `字节数 / 4` 的估算值（英文技术文档的近似经验值，
 | 新增文档 | 1 |
 | 合并/重写文档 | 4 |
 | 迁移前字节 | 56,914 |
-| 迁移后字节 | 18,103 |
-| 字节缩减 | −68.2% |
+| 迁移后字节 | 18,160 |
+| 字节缩减 | −68.1% |
 | 迁移前 token 估算 | ≈14,228 |
-| 迁移后 token 估算 | ≈4,526 |
+| 迁移后 token 估算 | ≈4,540 |
 | 新增契约测试 | 14 |
 | 反向验证覆盖的契约 | 14 |
 | 本地 Build / Test / Lint | 0 / 0 / 0 |
@@ -272,8 +274,8 @@ Token 为 `字节数 / 4` 的估算值（英文技术文档的近似经验值，
 | 负向验证（全量，14 项） | CI | 47822148220 | `test/contract-negative` | failure（预期，14/14 失败） | <https://github.com/yusgsysh/fileuploader/actions/runs/47822148220> |
 | A/B 评估 A | CI | 47821510605 | `eval/spa-A` | failure（Clippy） | <https://github.com/yusgsysh/fileuploader/actions/runs/47821510605> |
 | A/B 评估 B | CI | 47821519342 | `eval/spa-B` | failure（fmt） | <https://github.com/yusgsysh/fileuploader/actions/runs/47821519342> |
-| PR 最终验证 | CI | 待填 | `chore/agent-context-audit` | 待填 | 待填 |
-| PR 容器构建 | Publish container image | 47822211735 | `chore/agent-context-audit` | success | <https://github.com/yusgsysh/fileuploader/actions/runs/47822211735> |
+| PR 最终验证（代码 + 契约 + 文档） | CI | 47822890273 | `chore/agent-context-audit` | success | <https://github.com/yusgsysh/fileuploader/actions/runs/47822890273> |
+| PR 容器构建 | Publish container image | 47822890432 | `chore/agent-context-audit` | success | <https://github.com/yusgsysh/fileuploader/actions/runs/47822890432> |
 
 负向验证中，`Tests` 步骤失败并列出对应契约测试；失败日志同时证明 `cargo fmt`、Clippy、测试三个门槛按顺序执行，任一失败都会阻止后续步骤。
 
