@@ -28,6 +28,9 @@ fn s3_config(secret: bool) -> serde_json::Value {
 #[laravel::test]
 async fn anonymous_requests_are_rejected(app: Application) {
     app.get("/api/tasks").await.assert_unauthorized();
+    app.get("/api/tasks/example/download")
+        .await
+        .assert_unauthorized();
     app.post("/api/tasks")
         .json(json!({ "url": "https://example.com/file.bin" }))
         .await
@@ -108,14 +111,31 @@ async fn s3_configurations_are_validated_and_never_reveal_the_secret(app: Applic
         .await
         .assert_bad_request();
 
+    for public_base_url in [
+        "ftp://cdn.example.com",
+        "https://cdn.example.com/file?token=1",
+        "not a url",
+    ] {
+        let mut bad_public_url = s3_config(true);
+        bad_public_url["public_base_url"] = json!(public_base_url);
+        app.post("/api/s3/configs")
+            .with_cookies_from(&session)
+            .json(bad_public_url)
+            .await
+            .assert_bad_request();
+    }
+
+    let mut valid = s3_config(true);
+    valid["public_base_url"] = json!("https://cdn.example.com/downloads/");
     let created = app
         .post("/api/s3/configs")
         .with_cookies_from(&session)
-        .json(s3_config(true))
+        .json(valid)
         .await;
     created
         .assert_created()
         .assert_json_path("secret_set", true)
+        .assert_json_path("public_base_url", "https://cdn.example.com/downloads")
         .assert_json_missing_path("secret_key");
 
     app.get("/api/s3/configs")

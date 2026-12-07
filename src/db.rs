@@ -53,6 +53,7 @@ struct S3ConfigRow {
     secret_key: String,
     bucket: String,
     default_prefix: String,
+    public_base_url: String,
     path_style: i64,
     use_tls: i64,
     metadata_json: String,
@@ -71,6 +72,7 @@ impl From<S3ConfigRow> for S3ConfigRecord {
             secret_key: row.secret_key,
             bucket: row.bucket,
             default_prefix: row.default_prefix,
+            public_base_url: row.public_base_url,
             path_style: row.path_style != 0,
             use_tls: row.use_tls != 0,
             metadata_json: row.metadata_json,
@@ -244,6 +246,7 @@ impl Store {
                 secret_key TEXT NOT NULL,
                 bucket TEXT NOT NULL DEFAULT '',
                 default_prefix TEXT NOT NULL DEFAULT '',
+                public_base_url TEXT NOT NULL DEFAULT '',
                 path_style INTEGER NOT NULL DEFAULT 0,
                 use_tls INTEGER NOT NULL DEFAULT 1,
                 metadata_json TEXT NOT NULL DEFAULT '{}',
@@ -308,6 +311,20 @@ impl Store {
         ];
         for sql in statements {
             sqlx::query(sql).execute(&self.pool).await?;
+        }
+        // CREATE TABLE IF NOT EXISTS leaves older databases on their original
+        // columns, so additive columns are added explicitly.
+        let has_public_base_url: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('s3_configs') WHERE name = 'public_base_url'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if has_public_base_url == 0 {
+            sqlx::query(
+                "ALTER TABLE s3_configs ADD COLUMN public_base_url TEXT NOT NULL DEFAULT ''",
+            )
+            .execute(&self.pool)
+            .await?;
         }
         Ok(())
     }
@@ -475,8 +492,8 @@ impl Store {
         sqlx::query(
             r#"INSERT INTO s3_configs
                (id, name, endpoint, region, access_key, secret_key, bucket, default_prefix,
-                path_style, use_tls, metadata_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                public_base_url, path_style, use_tls, metadata_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         )
         .bind(&cfg.id)
         .bind(&cfg.name)
@@ -486,6 +503,7 @@ impl Store {
         .bind(&cfg.secret_key)
         .bind(&cfg.bucket)
         .bind(&cfg.default_prefix)
+        .bind(&cfg.public_base_url)
         .bind(cfg.path_style as i64)
         .bind(cfg.use_tls as i64)
         .bind(&cfg.metadata_json)
@@ -499,8 +517,8 @@ impl Store {
     pub async fn update_s3_config(&self, cfg: &S3ConfigRecord) -> Result<()> {
         sqlx::query(
             r#"UPDATE s3_configs SET name = ?, endpoint = ?, region = ?, access_key = ?,
-               secret_key = ?, bucket = ?, default_prefix = ?, path_style = ?, use_tls = ?,
-               metadata_json = ?, updated_at = ? WHERE id = ?"#,
+               secret_key = ?, bucket = ?, default_prefix = ?, public_base_url = ?,
+               path_style = ?, use_tls = ?, metadata_json = ?, updated_at = ? WHERE id = ?"#,
         )
         .bind(&cfg.name)
         .bind(&cfg.endpoint)
@@ -509,6 +527,7 @@ impl Store {
         .bind(&cfg.secret_key)
         .bind(&cfg.bucket)
         .bind(&cfg.default_prefix)
+        .bind(&cfg.public_base_url)
         .bind(cfg.path_style as i64)
         .bind(cfg.use_tls as i64)
         .bind(&cfg.metadata_json)
@@ -919,6 +938,7 @@ impl Store {
             secret_key: secret,
             bucket: std::env::var("S3_BUCKET").unwrap_or_default(),
             default_prefix: std::env::var("S3_DEFAULT_PREFIX").unwrap_or_default(),
+            public_base_url: std::env::var("S3_PUBLIC_BASE_URL").unwrap_or_default(),
             path_style: env_bool("S3_PATH_STYLE", false),
             use_tls: env_bool("S3_USE_TLS", true),
             metadata_json: "{}".into(),

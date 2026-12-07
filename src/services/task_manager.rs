@@ -25,8 +25,9 @@ use crate::{
     db::{Store, now},
     error::AppError,
     models::{
-        AppSettings, CreateTaskRequest, MegaProgress, ResolvedSource, S3ConfigRecord, SourceType,
-        TaskDetailDto, TaskDto, TaskRecord, TaskStage, TaskStatus,
+        AppSettings, CreateTaskRequest, DownloadLinkDto, DownloadMode, MegaProgress,
+        ResolvedSource, S3ConfigRecord, SourceType, TaskDetailDto, TaskDto, TaskRecord, TaskStage,
+        TaskStatus,
     },
     progress::{ProgressHandle, ProgressRegistry},
     security::{
@@ -36,7 +37,7 @@ use crate::{
     services::{
         http::{HttpDownloader, HttpSourceSpec},
         mega::{self, MegaFile, MegaService},
-        s3::{S3Service, StreamPart, UploadRequest},
+        s3::{S3Service, StreamPart, UploadRequest, public_object_url},
     },
     support::config::create_private_dir,
 };
@@ -374,6 +375,88 @@ impl TaskManager {
         let task = self.inner.progress.dto_or_record(&record);
         let history = self.inner.db.list_history(id).await?;
         Ok(TaskDetailDto { task, history })
+    }
+
+    /// Resolve a downloadable link for a completed task. Presigned links are
+    /// signed locally and expire; public links are permanent but require an
+    /// operator-configured base URL.
+    pub async fn download_link(
+        &self,
+        id: &str,
+        mode: DownloadMode,
+        expires: Duration,
+    ) -> Result<DownloadLinkDto, AppError> {
+        let record = self.get_task(id).await?;
+        if record.status_enum() != TaskStatus::Completed {
+            return Err(AppError::conflict("Task has not completed yet"));
+        }
+        let key = record
+            .s3_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| AppError::conflict("Task has no uploaded object key"))?;
+        let config = self
+            .inner
+            .db
+            .get_s3_config(&record.s3_config_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::conflict("The S3 configuration used by this task no longer exists")
+            })?;
+        let filename = record
+            .resolved_filename
+            .clone()
+            .or_else(|| record.filename.clone())
+            .or_else(|| {
+                record
+                    .object_key
+                    .as_deref()
+                    .and_then(|key| key.rsplit('/').next())
+                    .map(ToOwned::to_owned)
+            })
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "download".to_string());
+
+        let (url, expires_at) = match mode {
+            DownloadMode::Presign => {
+                if key.ends_with('/') {
+                    return Err(AppError::conflict(
+                        "This task uploaded multiple objects; presigned links are per object",
+                    ));
+                }
+                let url = self
+                    .inner
+                    .s3
+                    .presign_get(&config, &record.bucket, key, expires, Some(&filename))
+                    .await
+                    .map_err(|error| {
+                        AppError::Upstream(crate::services::s3::describe_error(&error, &config))
+                    })?;
+                let expires_at = chrono::Utc::now()
+                    + chrono::Duration::from_std(expires)
+                        .map_err(|_| AppError::bad_request("Invalid link expiry"))?;
+                (
+                    url,
+                    Some(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                )
+            }
+            DownloadMode::Public => {
+                let url = public_object_url(&config, key).ok_or_else(|| {
+                    AppError::bad_request(
+                        "This S3 configuration has no public base URL. Set one in Settings.",
+                    )
+                })?;
+                (url, None)
+            }
+        };
+
+        Ok(DownloadLinkDto {
+            url,
+            mode,
+            filename,
+            expires_at,
+        })
     }
 
     pub async fn cancel_task(&self, id: &str) -> Result<TaskDto, AppError> {

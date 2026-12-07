@@ -18,6 +18,7 @@ pub fn routes(route: &mut Router) {
         route.get("/api/tasks", tasks::index);
         route.post("/api/tasks", tasks::store);
         route.get("/api/tasks/{id}", tasks::show);
+        route.get("/api/tasks/{id}/download", tasks::download);
         route.delete("/api/tasks/{id}", tasks::destroy);
         route.post("/api/tasks/{id}/cancel", tasks::cancel);
         route.post("/api/tasks/{id}/retry", tasks::retry);

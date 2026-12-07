@@ -9,6 +9,7 @@ import {
   Clock3,
   Cpu,
   Database,
+  Download,
   DownloadCloud,
   FileWarning,
   HardDrive,
@@ -24,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { api, queryKeys } from "@/lib/api";
 import { useTaskActions } from "@/hooks/useTaskActions";
+import type { DownloadLink, DownloadMode } from "@/types";
 import { FileIcon } from "@/components/FileIcon";
 import { StatusBadge, SourceBadge } from "@/components/StatusBadge";
 import { TaskProgress } from "@/components/TaskProgress";
@@ -48,6 +50,9 @@ export function TaskDetailPage() {
   const navigate = useNavigate();
   const actions = useTaskActions();
   const [samples, setSamples] = useState<SpeedSample[]>([]);
+  const [expiry, setExpiry] = useState(3600);
+  const [downloadLink, setDownloadLink] = useState<DownloadLink | null>(null);
+  const [linkBusy, setLinkBusy] = useState<DownloadMode | null>(null);
   const signature = useRef("");
 
   const { data: task, isLoading, error, refetch, isFetching } = useQuery({
@@ -59,6 +64,7 @@ export function TaskDetailPage() {
 
   useEffect(() => {
     setSamples([]);
+    setDownloadLink(null);
     signature.current = "";
   }, [id]);
 
@@ -132,6 +138,40 @@ export function TaskDetailPage() {
     } catch {
       toast.error("当前环境无法访问剪贴板");
     }
+  };
+
+  const loadLink = async (mode: DownloadMode) => {
+    setLinkBusy(mode);
+    try {
+      const link = await api.getDownloadLink(task.id, mode, expiry);
+      setDownloadLink(link);
+      return link;
+    } catch (error) {
+      toast.error("生成下载链接失败", {
+        description: error instanceof Error ? error.message : "请求失败，请稍后再试",
+      });
+      return null;
+    } finally {
+      setLinkBusy(null);
+    }
+  };
+
+  const startDownload = async () => {
+    const link = await loadLink("presign");
+    if (link) {
+      // The presigned URL carries an attachment disposition, so this starts a
+      // download instead of navigating away from the task page.
+      window.location.assign(link.url);
+    }
+  };
+
+  const copyLink = async (mode: DownloadMode) => {
+    const link = await loadLink(mode);
+    if (!link) return;
+    await copy(
+      link.url,
+      link.mode === "public" ? "公开下载链接" : "临时下载链接",
+    );
   };
 
   return (
@@ -420,6 +460,90 @@ export function TaskDetailPage() {
         </div>
 
         <div className="space-y-5">
+          {task.status === "completed" && task.s3_key ? (
+            <section className="panel p-5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Download className="h-4 w-4 text-emerald-700" />
+                下载与分享
+              </div>
+              <div className="mt-4 space-y-3">
+                <div>
+                  <div className="field-label">临时链接有效期</div>
+                  <select
+                    value={expiry}
+                    onChange={(event) => {
+                      setExpiry(Number(event.target.value));
+                      setDownloadLink(null);
+                    }}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none focus:border-cyan-300"
+                  >
+                    <option value={3600}>1 小时</option>
+                    <option value={86400}>24 小时</option>
+                    <option value={7 * 24 * 3600}>7 天</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => void startDownload()}
+                    disabled={linkBusy !== null}
+                  >
+                    {linkBusy === "presign" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <DownloadCloud className="h-3.5 w-3.5" />
+                    )}
+                    下载
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copyLink("presign")}
+                    disabled={linkBusy !== null}
+                  >
+                    {linkBusy === "presign" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Clipboard className="h-3.5 w-3.5" />
+                    )}
+                    临时链接
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="col-span-2"
+                    onClick={() => void copyLink("public")}
+                    disabled={linkBusy !== null}
+                  >
+                    {linkBusy === "public" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Clipboard className="h-3.5 w-3.5" />
+                    )}
+                    复制公开链接
+                  </Button>
+                </div>
+                {downloadLink ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="field-label">
+                      {downloadLink.mode === "public" ? "公开链接" : "临时链接"}
+                      {downloadLink.expires_at
+                        ? ` · ${formatDate(downloadLink.expires_at)} 过期`
+                        : " · 长期有效"}
+                    </div>
+                    <code className="mt-1 block break-all font-mono text-[10px] leading-relaxed text-slate-600">
+                      {downloadLink.url}
+                    </code>
+                  </div>
+                ) : null}
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  临时链接由 S3 即时签名，过期后需重新生成。公开链接使用该 S3 配置的公开访问基础
+                  URL，需在设置中填写。
+                </p>
+              </div>
+            </section>
+          ) : null}
+
           <section className="panel p-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <DownloadCloud className="h-4 w-4 text-cyan-700" />

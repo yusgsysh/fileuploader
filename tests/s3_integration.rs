@@ -39,6 +39,7 @@ async fn multipart_upload_and_size_verification() -> anyhow::Result<()> {
         secret_key,
         bucket: bucket.clone(),
         default_prefix: String::new(),
+        public_base_url: String::new(),
         path_style,
         use_tls: endpoint.starts_with("https://"),
         metadata_json: "{}".into(),

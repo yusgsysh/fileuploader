@@ -368,6 +368,7 @@ pub struct S3ConfigRecord {
     pub secret_key: String,
     pub bucket: String,
     pub default_prefix: String,
+    pub public_base_url: String,
     pub path_style: bool,
     pub use_tls: bool,
     pub metadata_json: String,
@@ -384,6 +385,7 @@ pub struct S3ConfigDto {
     pub access_key: String,
     pub bucket: String,
     pub default_prefix: String,
+    pub public_base_url: String,
     pub path_style: bool,
     pub use_tls: bool,
     pub metadata: HashMap<String, String>,
@@ -402,6 +404,7 @@ impl From<&S3ConfigRecord> for S3ConfigDto {
             access_key: value.access_key.clone(),
             bucket: value.bucket.clone(),
             default_prefix: value.default_prefix.clone(),
+            public_base_url: value.public_base_url.clone(),
             path_style: value.path_style,
             use_tls: value.use_tls,
             metadata: parse_metadata(&value.metadata_json),
@@ -428,6 +431,8 @@ pub struct S3ConfigInput {
     pub bucket: String,
     #[serde(default)]
     pub default_prefix: String,
+    #[serde(default)]
+    pub public_base_url: String,
     #[serde(default)]
     pub path_style: bool,
     #[serde(default = "default_true")]
@@ -460,6 +465,43 @@ pub struct S3TestResult {
     pub message: String,
     pub bucket_count: Option<usize>,
     pub latency_ms: u128,
+}
+
+/// How a completed task's object should be exposed to the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadMode {
+    /// A time-limited S3 signed GET URL.
+    #[default]
+    Presign,
+    /// A permanent URL built from the configuration's public base URL.
+    Public,
+}
+
+impl DownloadMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Presign => "presign",
+            Self::Public => "public",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "presign" => Some(Self::Presign),
+            "public" => Some(Self::Public),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadLinkDto {
+    pub url: String,
+    pub mode: DownloadMode,
+    pub filename: String,
+    /// RFC 3339 expiry for presigned links; absent for public links.
+    pub expires_at: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
