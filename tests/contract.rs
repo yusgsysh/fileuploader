@@ -309,6 +309,22 @@ fn settings_validation_boundaries_are_enforced() {
 }
 
 #[test]
+fn mega_commands_are_not_shell_wrapped() {
+    let source = repo_file("src/services/mega.rs");
+    for shell in [
+        "Command::new(\"sh\")",
+        "Command::new(\"bash\")",
+        "Command::new(\"/bin/sh\")",
+        "Command::new(\"/bin/bash\")",
+    ] {
+        assert!(
+            !source.contains(shell),
+            "MEGA commands must be passed as an argument array, not through {shell}"
+        );
+    }
+}
+
+#[test]
 fn the_s3_sdk_stays_in_its_adapter() {
     for file in rust_sources() {
         if file.ends_with("src/services/s3.rs") {
