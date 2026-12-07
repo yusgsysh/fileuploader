@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::{
     db::Store,
-    error::AppError,
+    error::{AppError, code_for_status},
     http::middleware::security_headers::security_headers,
     models::User,
     routes,
@@ -50,6 +50,23 @@ pub fn configure() -> ApplicationBuilder {
             if !hosts.is_empty() {
                 middleware.trust_hosts(hosts);
             }
+
+            // Forwarded headers are stripped unless the peer is trusted. The
+            // default trusts loopback, which covers a reverse proxy on the same
+            // host and the container health check. A proxy on another address
+            // must be listed in TRUSTED_PROXIES.
+            let proxies: Vec<String> = std::env::var("TRUSTED_PROXIES")
+                .unwrap_or_else(|_| "127.0.0.1,::1".to_string())
+                .split(',')
+                .map(str::trim)
+                .filter(|proxy| !proxy.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+
+            if !proxies.is_empty() {
+                middleware.trust_proxies(proxies);
+            }
+
             middleware.append(security_headers);
         })
         .with_errors(|errors, _| {
@@ -77,7 +94,7 @@ pub fn configure() -> ApplicationBuilder {
                 } else if status.is_server_error() {
                     ("internal_error", "Internal server error".to_string())
                 } else {
-                    (status_code(status), error.to_string())
+                    (code_for_status(status), error.to_string())
                 };
 
                 (
@@ -157,21 +174,4 @@ async fn cancel_background_tasks(manager: Inject<TaskManager>) -> laravel::Resul
     }
 
     Ok(())
-}
-
-fn status_code(status: StatusCode) -> &'static str {
-    match status.as_u16() {
-        400 => "bad_request",
-        401 => "unauthorized",
-        403 => "forbidden",
-        404 => "not_found",
-        405 => "method_not_allowed",
-        409 => "conflict",
-        419 => "page_expired",
-        422 => "validation_error",
-        429 => "too_many_requests",
-        502 => "upstream_error",
-        503 => "service_unavailable",
-        _ => "error",
-    }
 }

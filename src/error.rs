@@ -1,3 +1,4 @@
+use axum::http::StatusCode;
 use laravel::errors::Status;
 
 /// A domain error with an HTTP status and a stable machine-readable code.
@@ -73,6 +74,27 @@ impl AppError {
             Self::Internal(_) | Self::Sqlx(_) => "Internal server error".to_string(),
             other => other.to_string(),
         }
+    }
+}
+
+/// Stable code for framework errors that do not carry an `AppError`.
+///
+/// The API contract test keeps this table and `AppError::code` in sync with
+/// the error-code table in `docs/API.md`.
+pub fn code_for_status(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        400 => "bad_request",
+        401 => "unauthorized",
+        403 => "forbidden",
+        404 => "not_found",
+        405 => "method_not_allowed",
+        409 => "conflict",
+        419 => "page_expired",
+        422 => "validation_error",
+        429 => "too_many_requests",
+        502 => "upstream_error",
+        503 => "service_unavailable",
+        _ => "error",
     }
 }
 
