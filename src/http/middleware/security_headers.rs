@@ -6,22 +6,31 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; connect-src 'self'; i
      style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; \
      frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
+/// Whether the effective request scheme is HTTPS.
+///
+/// `x-forwarded-proto` is only present when the deployment trusted the proxy
+/// (see `middleware.trust_proxies`); Laravel strips it otherwise.
+pub fn is_secure(scheme: Option<&str>, forwarded_proto: Option<&str>) -> bool {
+    scheme == Some("https")
+        || forwarded_proto.is_some_and(|value| {
+            value
+                .split(',')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case("https")
+        })
+}
+
 #[middleware]
 pub async fn security_headers(request: Request, next: Next) -> Response {
-    let https = request.uri().scheme_str() == Some("https")
-        || request
+    let https = is_secure(
+        request.uri().scheme_str(),
+        request
             .headers()
             .get("x-forwarded-proto")
-            .and_then(|value| value.to_str().ok())
-            .map(|value| {
-                value
-                    .split(',')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .eq_ignore_ascii_case("https")
-            })
-            .unwrap_or(false);
+            .and_then(|value| value.to_str().ok()),
+    );
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
 
