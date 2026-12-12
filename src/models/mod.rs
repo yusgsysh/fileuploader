@@ -593,6 +593,16 @@ impl TaskRecord {
     pub fn headers(&self) -> HashMap<String, String> {
         serde_json::from_str(&self.headers_json).unwrap_or_default()
     }
+
+    /// Cheap emptiness check for DTOs. `headers()` parses the JSON, which is
+    /// wasted work for the common task with no custom headers.
+    pub fn has_custom_headers(&self) -> bool {
+        let raw = self.headers_json.trim();
+        if raw.is_empty() || raw == "{}" {
+            return false;
+        }
+        !self.headers().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -780,5 +790,51 @@ mod tests {
         ] {
             assert_eq!(TaskStatus::parse(status.as_str()), status);
         }
+    }
+
+    fn task_with_headers(headers_json: &str) -> TaskRecord {
+        TaskRecord {
+            id: "task".into(),
+            url: "https://example.com/file".into(),
+            source_type: "http".into(),
+            resolved_source: Some("http".into()),
+            s3_config_id: "default".into(),
+            bucket: "bucket".into(),
+            object_key: None,
+            filename: None,
+            resolved_filename: None,
+            content_type: None,
+            total_bytes: None,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            status: "pending".into(),
+            stage: "pending".into(),
+            error: None,
+            s3_upload_id: None,
+            s3_key: None,
+            temp_dir: None,
+            temp_complete: false,
+            user_agent: None,
+            referer: None,
+            cookie: None,
+            headers_json: headers_json.into(),
+            auth_username: None,
+            auth_password: None,
+            allow_overwrite: false,
+            attempt: 1,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            started_at: None,
+            finished_at: None,
+            range_supported: None,
+            temp_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn custom_header_check_keeps_the_parse_only_for_non_empty_json() {
+        assert!(!task_with_headers("").has_custom_headers());
+        assert!(!task_with_headers("{}").has_custom_headers());
+        assert!(task_with_headers(r#"{"accept":"text/plain"}"#).has_custom_headers());
     }
 }

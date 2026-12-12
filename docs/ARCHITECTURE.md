@@ -55,5 +55,6 @@ ORM for these partial updates would add overhead and hide the SQL that keeps pro
 - `CREATE TABLE IF NOT EXISTS` does not evolve the store-owned tables when a column is added.
 - The queue is `pending` rows plus in-memory gates, not a durable lease; a hard crash requires a
   manual retry. A `jobs(task_id, state, lease_until)` dispatcher would make recovery automatic.
-- The MEGA temp scan and some filesystem calls still run on the async runtime and can be moved to
-  `spawn_blocking`.
+- The MEGA download ticker still walks the task directory on the async runtime
+  (sampled every other tick); the status endpoint and the startup scans were
+  moved off that path.

@@ -48,6 +48,10 @@ struct RunningTask {
     run_id: Uuid,
 }
 
+/// The stale MEGA temp scan used to run every 7,200 progress ticks (one hour at
+/// the old fixed 500 ms cadence). Keep the same cadence on its own timer.
+const STALE_TEMP_INTERVAL: Duration = Duration::from_secs(3600);
+
 #[derive(Clone)]
 pub struct TaskManager {
     inner: Arc<Inner>,
@@ -614,7 +618,6 @@ impl TaskManager {
         if interrupted > 0 {
             warn!(count = interrupted, "marked interrupted tasks as failed");
         }
-        self.cleanup_stale_temp().await;
         let manager = self.clone();
         let settings = self.inner.settings.read().await.clone();
         if settings.mega_auto_start_server {
@@ -634,6 +637,13 @@ impl TaskManager {
                 }
             });
         }
+        // Readiness only depends on the interrupted-task update above. Both
+        // scans are idempotent and skip live tasks, so they can run after the
+        // server starts answering instead of delaying boot on a large temp tree.
+        tokio::spawn(async move {
+            manager.cleanup_stale_temp().await;
+        });
+        let manager = self.clone();
         tokio::spawn(async move {
             manager.cleanup_orphan_multipart().await;
         });
@@ -643,15 +653,31 @@ impl TaskManager {
     pub fn start_background(&self) {
         let manager = self.clone();
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_millis(500));
-            let mut ticks: u64 = 0;
+            // Two loops keep the timers independent: progress stays at 2 Hz
+            // only while a task needs it, stale-temp cleanup keeps its hourly
+            // cadence even when nothing is transferring.
+            loop {
+                manager.inner.progress.tick();
+                if manager.inner.progress.has_active() {
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                        _ = manager.inner.progress.wait_for_work() => {}
+                    }
+                } else {
+                    manager.inner.progress.wait_for_work().await;
+                }
+            }
+        });
+
+        let manager = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval_at(
+                tokio::time::Instant::now() + STALE_TEMP_INTERVAL,
+                STALE_TEMP_INTERVAL,
+            );
             loop {
                 ticker.tick().await;
-                manager.inner.progress.tick();
-                ticks += 1;
-                if ticks.is_multiple_of(7200) {
-                    manager.cleanup_stale_temp().await;
-                }
+                manager.cleanup_stale_temp().await;
             }
         });
     }

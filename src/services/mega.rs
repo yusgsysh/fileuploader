@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use chrono::Utc;
@@ -78,6 +78,14 @@ pub struct MegaDownloadResult {
 #[derive(Clone, Default)]
 pub struct MegaService {
     start_lock: Arc<Mutex<()>>,
+    version_cache: Arc<Mutex<Option<CachedVersion>>>,
+}
+
+#[derive(Debug)]
+struct CachedVersion {
+    binary: String,
+    modified: Option<SystemTime>,
+    version: String,
 }
 
 #[derive(Debug)]
@@ -665,6 +673,18 @@ impl MegaService {
         // `mega-get --version` is not a valid command in current MEGAcmd.
         // The official package ships a dedicated `mega-version` executable.
         let version_bin = sibling_executable(&settings.mega_get_path, "mega-version");
+        let modified = std::fs::metadata(&version_bin)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        {
+            let cache = self.version_cache.lock().await;
+            if let Some(cached) = cache.as_ref()
+                && cached.binary == version_bin
+                && cached.modified == modified
+            {
+                return Ok(cached.version.clone());
+            }
+        }
         let output = timeout(
             Duration::from_secs(8),
             Command::new(&version_bin)
@@ -681,7 +701,13 @@ impl MegaService {
         if text.is_empty() {
             Err("mega-version returned no version".into())
         } else {
-            Ok(text.lines().next().unwrap_or_default().to_string())
+            let version = text.lines().next().unwrap_or_default().to_string();
+            *self.version_cache.lock().await = Some(CachedVersion {
+                binary: version_bin,
+                modified,
+                version: version.clone(),
+            });
+            Ok(version)
         }
     }
 

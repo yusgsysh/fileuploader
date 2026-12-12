@@ -56,11 +56,17 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
+      - name: Check compilation
+        run: cargo check --all-targets --locked
+
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Tests
-        run: cargo test --all-targets -- --test-threads=1
+        run: cargo test --all-targets --locked -- --test-threads=1
+
+      - name: Documentation tests
+        run: cargo test --doc --locked
 
       - name: Release build
         run: cargo build --release --locked

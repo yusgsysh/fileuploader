@@ -103,6 +103,14 @@ Live progress is `GET /api/events` (SSE).
 Volumes, Compose/Podman/systemd, backups, the legacy import, and troubleshooting are documented in
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+## Performance
+
+The audit, the accepted changes and the reproducible benchmark are documented in
+[docs/performance-audit.md](docs/performance-audit.md),
+[docs/performance-optimization.md](docs/performance-optimization.md) and
+[docs/performance-benchmark.md](docs/performance-benchmark.md). Measurements run in
+`.github/workflows/performance.yml`; complete Rust toolchain runs are in CI only.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

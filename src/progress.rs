@@ -8,7 +8,7 @@ use std::{
 };
 
 use chrono::Utc;
-use tokio::sync::{broadcast, mpsc as async_mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc as async_mpsc, oneshot};
 use tracing::warn;
 
 use crate::{
@@ -181,6 +181,7 @@ pub struct ProgressRegistry {
     states: Arc<RwLock<HashMap<String, Arc<ProgressState>>>>,
     db: Store,
     events: broadcast::Sender<ServerEvent>,
+    wake: Arc<Notify>,
 }
 
 impl ProgressRegistry {
@@ -189,6 +190,7 @@ impl ProgressRegistry {
             states: Arc::new(RwLock::new(HashMap::new())),
             db,
             events,
+            wake: Arc::new(Notify::new()),
         }
     }
 
@@ -213,6 +215,9 @@ impl ProgressRegistry {
             .write()
             .unwrap()
             .insert(record.id.clone(), state.clone());
+        // The background progress loop sleeps while the registry is empty, so
+        // a new task must wake it instead of waiting for the next poll.
+        self.wake.notify_one();
         let handle = ProgressHandle {
             inner: state,
             events: self.events.clone(),
@@ -251,6 +256,28 @@ impl ProgressRegistry {
             .count()
     }
 
+    /// Whether any pending or running task still needs the 2 Hz progress loop.
+    pub fn has_active(&self) -> bool {
+        self.states
+            .read()
+            .unwrap()
+            .values()
+            .any(|state| {
+                state
+                    .task
+                    .read()
+                    .map(|t| t.status_enum().is_active())
+                    .unwrap_or(false)
+            })
+    }
+
+    /// Sleep until `create` registers a task. The permission is retained by
+    /// `Notify` when no waiter is present, so a task created between
+    /// `has_active` and this call is not missed.
+    pub async fn wait_for_work(&self) {
+        self.wake.notified().await;
+    }
+
     pub fn dto_or_record(&self, record: &TaskRecord) -> TaskDto {
         self.dto_or_record_with_parts(record, true)
     }
@@ -267,19 +294,23 @@ impl ProgressRegistry {
     }
 
     pub fn tick(&self) {
-        let states: Vec<(String, Arc<ProgressState>)> = self
+        // Snapshot the entries and their status in one pass. The registry lock
+        // is released before emitting events or touching the database channel.
+        let states: Vec<(Arc<ProgressState>, TaskStatus)> = self
             .states
             .read()
             .unwrap()
-            .iter()
-            .map(|(id, state)| (id.clone(), state.clone()))
+            .values()
+            .map(|state| {
+                let status = state
+                    .task
+                    .read()
+                    .map(|t| t.status_enum())
+                    .unwrap_or(TaskStatus::Failed);
+                (state.clone(), status)
+            })
             .collect();
-        for (id, state) in states {
-            let status = state
-                .task
-                .read()
-                .map(|t| t.status_enum())
-                .unwrap_or(TaskStatus::Failed);
+        for (state, status) in states {
             let downloaded = state.downloaded.load(Ordering::Relaxed);
             let uploaded = state.uploaded.load(Ordering::Relaxed);
             let now = Instant::now();
@@ -326,13 +357,18 @@ impl ProgressRegistry {
                 // Persist counters about once per second. SSE stays at 2 Hz.
                 let tick = state.persist_counter.fetch_add(1, Ordering::Relaxed);
                 if tick % 2 == 0 {
-                    let task = state.task.read().unwrap().clone();
+                    // Counters and metadata are all the writer needs; cloning
+                    // the full record here would duplicate every tick.
+                    let (id, total_bytes, temp_bytes) = {
+                        let task = state.task.read().unwrap();
+                        (task.id.clone(), task.total_bytes, task.temp_bytes)
+                    };
                     let _ = state.db_tx.send(DbCommand::Counters {
-                        id: id.clone(),
+                        id,
                         downloaded: downloaded as i64,
                         uploaded: uploaded as i64,
-                        total: task.total_bytes,
-                        temp: task.temp_bytes,
+                        total: total_bytes,
+                        temp: temp_bytes,
                     });
                 }
             }
@@ -528,19 +564,20 @@ impl ProgressHandle {
     }
 
     pub fn dto_with_parts(&self, include_parts: bool) -> TaskDto {
-        let task = self.inner.task.read().unwrap().clone();
+        let task = self.inner.task.read().unwrap();
         let downloaded = self.inner.downloaded.load(Ordering::Relaxed);
         let uploaded = self.inner.uploaded.load(Ordering::Relaxed);
         let speed = *self.inner.speed.read().unwrap();
-        let mut parts = self.inner.parts.read().unwrap().clone();
-        let parts_completed = parts.len();
-        // Keep SSE and detail payloads bounded even for 10,000-part uploads.
-        if parts.len() > 100 {
-            parts.drain(0..parts.len() - 100);
-        }
-        if !include_parts {
-            parts.clear();
-        }
+        let (parts_completed, parts) = {
+            let all = self.inner.parts.read().unwrap();
+            let observed = all.len();
+            let window = if include_parts {
+                retained_parts(all.as_slice())
+            } else {
+                Vec::new()
+            };
+            (observed, window)
+        };
         let parts_total = *self.inner.parts_total.read().unwrap();
         let mega = self.inner.mega.read().unwrap().clone();
         let total = task.total_bytes;
@@ -571,7 +608,7 @@ impl ProgressHandle {
             parts,
             mega,
         };
-        record_to_dto(&task, &progress, downloaded, uploaded)
+        record_to_dto(&*task, &progress, downloaded, uploaded)
     }
 
     fn enqueue(&self, command: DbCommand) {
@@ -681,6 +718,15 @@ fn insert_part(parts: &mut Vec<PartInfo>, part: PartInfo) {
     }
 }
 
+/// Keep SSE and detail payloads bounded even for 10,000-part uploads. Only the
+/// newest window is cloned; callers still report the full completed count.
+const RETAINED_PARTS: usize = 100;
+
+fn retained_parts(parts: &[PartInfo]) -> Vec<PartInfo> {
+    let skip = parts.len().saturating_sub(RETAINED_PARTS);
+    parts[skip..].to_vec()
+}
+
 fn record_to_dto(
     task: &TaskRecord,
     progress: &ProgressDto,
@@ -718,7 +764,7 @@ fn record_to_dto(
         updated_at: task.updated_at.clone(),
         started_at: task.started_at.clone(),
         finished_at: task.finished_at.clone(),
-        has_custom_headers: !task.headers().is_empty(),
+        has_custom_headers: task.has_custom_headers(),
         auth_username: task.auth_username.clone(),
         progress: progress.clone(),
     }
@@ -808,5 +854,20 @@ mod tests {
             vec![1, 2, 3]
         );
         assert_eq!(parts[1].size, 25);
+    }
+
+    #[test]
+    fn retained_parts_clones_only_the_visible_window() {
+        let mut parts = Vec::new();
+        for number in 1..=250 {
+            insert_part(&mut parts, part(number, number as i64));
+        }
+
+        let window = retained_parts(&parts);
+        assert_eq!(parts.len(), 250);
+        assert_eq!(window.len(), RETAINED_PARTS);
+        assert_eq!(window.first().unwrap().part_number, 151);
+        assert_eq!(window.last().unwrap().part_number, 250);
+        assert_eq!(retained_parts(&parts[..40]).len(), 40);
     }
 }

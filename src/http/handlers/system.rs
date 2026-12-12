@@ -33,7 +33,13 @@ pub async fn status(
         .await
         .is_ok();
     let mega_status = mega_service.status(&settings).await;
-    let (temp_bytes, temp_dirs) = mega::temp_usage(Path::new(&settings.mega_temp_dir));
+    // Walking a large per-task temp tree costs many stat calls. Keep it off
+    // the async workers so status polls cannot stall request handling.
+    let temp_dir = settings.mega_temp_dir.clone();
+    let (temp_bytes, temp_dirs) =
+        tokio::task::spawn_blocking(move || mega::temp_usage(Path::new(&temp_dir)))
+            .await
+            .unwrap_or((0, 0));
 
     Ok(Json(SystemStatus {
         version: env!("CARGO_PKG_VERSION").to_string(),
