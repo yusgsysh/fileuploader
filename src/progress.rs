@@ -258,17 +258,13 @@ impl ProgressRegistry {
 
     /// Whether any pending or running task still needs the 2 Hz progress loop.
     pub fn has_active(&self) -> bool {
-        self.states
-            .read()
-            .unwrap()
-            .values()
-            .any(|state| {
-                state
-                    .task
-                    .read()
-                    .map(|t| t.status_enum().is_active())
-                    .unwrap_or(false)
-            })
+        self.states.read().unwrap().values().any(|state| {
+            state
+                .task
+                .read()
+                .map(|t| t.status_enum().is_active())
+                .unwrap_or(false)
+        })
     }
 
     /// Sleep until `create` registers a task. The permission is retained by

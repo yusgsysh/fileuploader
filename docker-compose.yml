@@ -27,6 +27,9 @@ services:
       WORKFLOW_STORE: memory
       RUST_LOG: ${RUST_LOG:-info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn}
       TZ: ${TZ:-UTC}
+      # Commit mimalloc arenas on demand instead of eagerly; the probe measured
+      # ~16 MiB lower idle RSS for this deployment.
+      MIMALLOC_ARENA_EAGER_COMMIT: "0"
 
       SEED_DEFAULT_S3: ${SEED_DEFAULT_S3:-true}
       S3_CONFIG_ID: ${S3_CONFIG_ID:-default}

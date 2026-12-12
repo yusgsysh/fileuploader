@@ -1,8 +1,10 @@
 name: Performance
 
-# Reproducible startup, idle and load measurements. The runner label is pinned
-# so a baseline and its follow-up run use the same image; the results still come
-# from a shared runner, so compare only runs recorded here, never local numbers.
+# Reproducible startup, idle and load measurements. Both binaries are built in
+# separate jobs and measured back-to-back on the same runner, so the before /
+# after comparison does not depend on the runner instance and never on local
+# numbers. The baseline commit is the one recorded in
+# docs/benchmarks/baseline.json.
 on:
   push:
     branches: [main]
@@ -23,10 +25,41 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  measure:
-    name: Benchmark
+  baseline-binary:
+    name: Build baseline binary
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the recorded baseline commit
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target-baseline
+        run: |
+          set -euo pipefail
+          sha="$(python3 -c 'import json; print(json.load(open("docs/benchmarks/baseline.json"))["commit"])')"
+          git worktree add --detach "$RUNNER_TEMP/baseline-src" "$sha"
+          cargo build --release --locked --manifest-path "$RUNNER_TEMP/baseline-src/Cargo.toml"
+          cp "$CARGO_TARGET_DIR/release/fileuploader" "$RUNNER_TEMP/baseline-fileuploader"
+
+      - name: Upload baseline binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-binary
+          path: ${{ runner.temp }}/baseline-fileuploader
+          retention-days: 7
+
+  current-binary:
+    name: Build current binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -42,31 +75,84 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Measure startup, idle and load
+      - name: Upload current binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-binary
+          path: target/release/fileuploader
+          retention-days: 7
+
+  measure:
+    name: Measure baseline and optimized
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    needs: [baseline-binary, current-binary]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/binaries
+          pattern: "*-binary"
+          merge-multiple: true
+
+      - name: Measure the baseline deployment
         run: |
           python3 scripts/benchmark.py \
-            --binary target/release/fileuploader \
-            --workdir "$RUNNER_TEMP/bench" \
-            --json benchmark.json \
+            --binary "$RUNNER_TEMP/binaries/baseline-fileuploader" \
+            --workdir "$RUNNER_TEMP/bench-baseline" \
+            --json baseline-run.json \
             --idle-seconds 900 \
-            --load-seconds 10
+            --load-seconds 10 \
+            --skip-allocator-probe
 
-      - name: Show result
-        run: python3 -m json.tool benchmark.json
-
-      - name: Compare with the committed baseline
-        if: hashFiles('docs/benchmarks/baseline.json') != ''
+      - name: Measure the optimized deployment
         run: |
-          python3 scripts/compare_benchmark.py \
-            docs/benchmarks/baseline.json benchmark.json || true
+          python3 scripts/benchmark.py \
+            --binary "$RUNNER_TEMP/binaries/fileuploader" \
+            --workdir "$RUNNER_TEMP/bench-optimized" \
+            --json optimized-run.json \
+            --idle-seconds 900 \
+            --load-seconds 10 \
+            --mimalloc-low-retention
 
-      - name: Upload benchmark result
+      - name: Show results
+        run: |
+          python3 -m json.tool baseline-run.json
+          python3 -m json.tool optimized-run.json
+
+      - name: Compare with the baseline
+        run: |
+          python3 scripts/compare_benchmark.py baseline-run.json optimized-run.json || true
+
+      - name: Allocator probe table
+        run: |
+          {
+            echo "### Allocator probe (optimized binary, fresh process per row)"
+            echo
+            echo "| Variant | Idle RSS | Anonymous | File-backed | Threads |"
+            echo "|---|---:|---:|---:|---:|"
+            python3 - <<'PY'
+          import json
+          result = json.load(open("optimized-run.json"))
+          for name, variant in result.get("allocator_probe", {}).items():
+              after = variant["after_light_load_idle"]
+              print(f"| {name} | {after['rss_kb']} KiB | {after['rss_anon_kb']} KiB | "
+                    f"{after['rss_file_kb']} KiB | {after['threads']} |")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-${{ github.sha }}
           path: |
-            benchmark.json
-            ${{ runner.temp }}/bench/server.log
+            baseline-run.json
+            optimized-run.json
+            ${{ runner.temp }}/bench-baseline/server.log
+            ${{ runner.temp }}/bench-optimized/server.log
           if-no-files-found: warn
           retention-days: 30

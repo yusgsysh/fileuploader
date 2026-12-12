@@ -253,15 +253,37 @@ framework entry point. The project is I/O bound, so the default is kept.
 
 ### P3-1 — Allocator retention
 
-- **Location**: `src/main.rs:4` (mimalloc).
-- **Impact**: mimalloc retains freed segments per thread for reuse. This can keep
-  post-load RSS above the live heap. It usually buys throughput on a server with
-  many short-lived allocations, but that has to be measured, not assumed.
-- **Plan**: measure idle and recovery RSS with the current allocator. Do not
-  change the allocator without a measured win that does not cost throughput.
+- **Location**: `src/main.rs:4` (mimalloc), `Dockerfile`/`Containerfile` runtime
+  environment.
+- **Impact**: mimalloc v3's default `arena_eager_commit=2` means an arena on a
+  Linux overcommit host commits 4 MiB segments eagerly. A probe on the
+  benchmark runner measured idle RSS at 49.5 MiB, split into 24.4 MiB anonymous
+  (`RssAnon`) and 25.1 MiB file-backed (`RssFile`, mostly the 36 MB binary).
+  A fresh process with `MIMALLOC_ARENA_EAGER_COMMIT=0` measured 33.1 MiB total
+  and 8.0 MiB anonymous. `MIMALLOC_ALLOW_THP=0` and
+  `MIMALLOC_PURGE_DELAY=0` were individually similar or weaker; there was no
+  `AnonHugePages` use to blame.
+- **Plan**: adopt `MIMALLOC_ARENA_EAGER_COMMIT=0` in the container runtime
+  environment (Dockerfile/Containerfile and Compose), where it is defined before
+  the process starts. Verify load throughput with the same-workflow A/B run; if
+  eager commit is needed for the transfer hot path, revert the setting and keep
+  the smaller code-only changes.
+- **Compatibility risk**: none at the API level. The trade-off is page faults
+  while an arena grows; the Performance workflow's same-runner comparison is the
+  gate.
+- **Priority**: P1 once the measurement confirmed the size (promoted from P3).
+
+### P3-2 — Allocator choice
+
+- **Location**: `src/main.rs:4`.
+- **Decision**: keep mimalloc. A system-allocator build was not evaluated
+  because the probe showed the retention is a policy setting, not an inherent
+  cost of the allocator; swapping it would trade a known throughput profile for
+  an unmeasured one. The 25 MiB file-backed portion is the binary itself and is
+  not allocator-controlled.
 - **Priority**: P3.
 
-### P3-2 — Tokio runtime configuration
+### P3-3 — Tokio runtime configuration
 
 - **Location**: framework `src/foundation/console.rs` (`Runtime::new()`).
 - **Impact**: worker threads equal CPU count, blocking pool default 512 (threads
@@ -281,9 +303,9 @@ framework entry point. The project is I/O bound, so the default is kept.
 - Lowering `max_connections`, `broadcast` capacity, or SSE to 1 Hz: risks
   correctness (SQLite writer contention, lagged subscribers, stale UI) for no
   measured idle gain.
-- Aggressive `malloc_trim`/periodic allocator purging: would add CPU wakeups and
-  does not reduce live heap. Only consider if the idle measurement shows retained
-  pages dominating RSS and mimalloc's own purge settings cannot handle it.
+- Aggressive `malloc_trim`/periodic allocator purging: would add CPU wakeups.
+  `MIMALLOC_PURGE_DELAY=0` was measured in the probe and reduced RSS by less
+  than 1 MiB, so it is not adopted.
 
 ## Verification plan
 

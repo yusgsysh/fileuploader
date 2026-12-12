@@ -115,8 +115,14 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-def server_env(work: Path, port: int) -> dict[str, str]:
+def server_env(work: Path, port: int, low_retention: bool) -> dict[str, str]:
     env = os.environ.copy()
+    # Allocator options are deployment configuration, not inherited test noise.
+    for key in list(env):
+        if key.upper().startswith("MIMALLOC_"):
+            del env[key]
+    if low_retention:
+        env["MIMALLOC_ARENA_EAGER_COMMIT"] = "0"
     env.update(
         {
             "APP_NAME": "FileUploader",
@@ -334,7 +340,7 @@ def load_window(port: int, concurrency: int, duration: float) -> None:
         thread.join(timeout=duration + 10)
 
 
-def allocator_probe(binary: Path, work: Path, base_env: dict[str, str]) -> dict[str, dict]:
+def allocator_probe(binary: Path, base_env: dict[str, str]) -> dict[str, dict]:
     """Measure idle RSS for a few mimalloc settings on fresh processes.
 
     The main measurement always runs with the environment the deployment uses.
@@ -358,6 +364,9 @@ def allocator_probe(binary: Path, work: Path, base_env: dict[str, str]) -> dict[
     for name, extra in variants.items():
         port = free_port()
         env = base_env.copy()
+        for key in list(env):
+            if key.upper().startswith("MIMALLOC_"):
+                del env[key]
         env.update(extra)
         env["SERVER_PORT"] = str(port)
         env["APP_URL"] = f"http://127.0.0.1:{port}"
@@ -387,6 +396,16 @@ def main() -> int:
     parser.add_argument("--idle-seconds", type=float, default=900.0)
     parser.add_argument("--load-seconds", type=float, default=10.0)
     parser.add_argument("--workdir", default=None)
+    parser.add_argument(
+        "--mimalloc-low-retention",
+        action="store_true",
+        help="run the server with MIMALLOC_ARENA_EAGER_COMMIT=0",
+    )
+    parser.add_argument(
+        "--skip-allocator-probe",
+        action="store_true",
+        help="skip the extra fresh-process allocator variants",
+    )
     args = parser.parse_args()
 
     binary = Path(args.binary).resolve()
@@ -402,7 +421,7 @@ def main() -> int:
     (work / "mega-temp").mkdir(parents=True, exist_ok=True)
     port = free_port()
 
-    env = server_env(work, port)
+    env = server_env(work, port, args.mimalloc_low_retention)
     env["_SERVER_LOG"] = str(work / "server.log")
     result: dict = {
         "commit": os.environ.get("GITHUB_SHA", ""),
@@ -410,6 +429,7 @@ def main() -> int:
         "cpu_count": os.cpu_count(),
         "kernel": os.uname().release,
         "thp_mode": read_thp_mode(),
+        "mimalloc_low_retention": args.mimalloc_low_retention,
         "binary_bytes": binary.stat().st_size,
         "idle_seconds": args.idle_seconds,
         "load_seconds": args.load_seconds,
@@ -454,7 +474,8 @@ def main() -> int:
     finally:
         stop(process)
 
-    result["allocator_probe"] = allocator_probe(binary, work, env)
+    if not args.skip_allocator_probe:
+        result["allocator_probe"] = allocator_probe(binary, env)
 
     Path(args.json).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps(result, indent=2, sort_keys=True))

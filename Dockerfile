@@ -94,7 +94,13 @@ ENV APP_ENV=production \
     MEGA_TEMP_DIR=/app/tmp/mega \
     MEGA_AUTO_START_SERVER=true \
     RUN_MIGRATIONS=true \
-    RUST_LOG=info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn
+    RUST_LOG=info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn \
+    MIMALLOC_ARENA_EAGER_COMMIT=0
+
+# mimalloc's default arena policy eagerly commits 4 MiB segments per thread.
+# On a mostly idle server that is ~16 MiB of resident anonymous memory for no
+# work; committing on demand lowers idle RSS. The Performance workflow checks
+# that load throughput does not regress. See docs/performance-benchmark.md.
 
 LABEL org.opencontainers.image.title="FileUploader" \
       org.opencontainers.image.description="Self-hosted streaming HTTP/MEGA downloader with S3 multipart upload, built with Laravel for Rust" \

@@ -91,7 +91,25 @@ skip live tasks exactly as before. Readiness is no longer proportional to the
 number of leftover temp directories. On an empty data directory this is a
 sub-millisecond change; it matters after a crash that left a large tree.
 
-## 9. CI coverage added for the changed paths
+## 9. Container allocator policy: commit arenas on demand
+
+Files: `Dockerfile`, `Containerfile`, `docker-compose.yml`
+
+A fresh process probe measured 49.5 MiB idle RSS: 24.4 MiB anonymous and
+25.1 MiB file-backed (the release binary is ~36 MB on disk). mimalloc v3's
+default `arena_eager_commit=2` eagerly commits 4 MiB arena segments per thread
+on Linux overcommit hosts. Setting `MIMALLOC_ARENA_EAGER_COMMIT=0` before the
+process starts measured 33.1 MiB total / 8.0 MiB anonymous. `ALLOW_THP=0` and
+`PURGE_DELAY=0` variants were no better, and `AnonHugePages` stayed 0, so the
+win is the eager arena commit rather than huge pages.
+
+The setting is in the container runtime environment because mimalloc reads it
+before the application can export `.env`. The Performance workflow measures the
+optimized binary with the same setting and compares throughput with the baseline
+deployment on the same runner. If load throughput regresses, the setting is
+reverted and only the code changes remain.
+
+## 10. CI coverage added for the changed paths
 
 Files: `.github/workflows/ci.yml`, `.github/workflows/performance.yml`
 
