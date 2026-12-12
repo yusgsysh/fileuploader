@@ -1,0 +1,100 @@
+{
+  "binary_bytes": 36025104,
+  "cold_start_ms": 21.8,
+  "cold_start_rss_kb": 49188,
+  "commit": "40868f8c68817be709b77b5eaa360722c16fc34e",
+  "cpu_count": 4,
+  "idle": {
+    "rss_kb_max": 49220,
+    "rss_kb_mean": 49219,
+    "rss_kb_min": 48588,
+    "windows": {
+      "idle_300s": {
+        "cpu_pct": 0.0167,
+        "cpu_seconds": 0.05,
+        "elapsed_s": 300.12,
+        "rss_kb": 49220,
+        "threads": 8,
+        "voluntary_ctxt_switches": 0
+      },
+      "idle_60s": {
+        "cpu_pct": 0.0,
+        "cpu_seconds": 0.0,
+        "elapsed_s": 60.02,
+        "rss_kb": 49220,
+        "threads": 8,
+        "voluntary_ctxt_switches": 0
+      },
+      "idle_900s": {
+        "cpu_pct": 0.0167,
+        "cpu_seconds": 0.15,
+        "elapsed_s": 900.35,
+        "rss_kb": 49220,
+        "threads": 8,
+        "voluntary_ctxt_switches": 0
+      }
+    }
+  },
+  "idle_rss_after_15m_kb": 49220,
+  "idle_seconds": 900.0,
+  "load": {
+    "concurrent": {
+      "concurrency": 32,
+      "duration_s": 10.0,
+      "error_rate": 0.0,
+      "p50_ms": 2.515,
+      "p95_ms": 7.953,
+      "p99_ms": 11.412,
+      "requests": 99194,
+      "rss_kb_sampled_max": 52444,
+      "server_cpu_pct": 72.67,
+      "throughput_rps": 9914.8
+    },
+    "high": {
+      "concurrency": 16,
+      "duration_s": 10.0,
+      "error_rate": 0.0,
+      "p50_ms": 1.296,
+      "p95_ms": 3.931,
+      "p99_ms": 5.631,
+      "requests": 98498,
+      "rss_kb_sampled_max": 51780,
+      "server_cpu_pct": 72.38,
+      "throughput_rps": 9847.1
+    },
+    "light": {
+      "concurrency": 1,
+      "duration_s": 10.0,
+      "error_rate": 0.0,
+      "p50_ms": 0.088,
+      "p95_ms": 0.125,
+      "p99_ms": 0.14,
+      "requests": 105460,
+      "rss_kb_sampled_max": 47752,
+      "server_cpu_pct": 57.49,
+      "throughput_rps": 10544.9
+    },
+    "normal": {
+      "concurrency": 4,
+      "duration_s": 10.0,
+      "error_rate": 0.0,
+      "p50_ms": 0.385,
+      "p95_ms": 0.96,
+      "p99_ms": 1.328,
+      "requests": 88615,
+      "rss_kb_sampled_max": 48964,
+      "server_cpu_pct": 64.29,
+      "throughput_rps": 8860.4
+    }
+  },
+  "load_seconds": 10.0,
+  "peak_rss_idle_kb": 49220,
+  "peak_rss_kb": 51984,
+  "recovery_hwm_kb": 51984,
+  "recovery_rss_kb": 51268,
+  "runner": "GitHub Actions 1000001155",
+  "threads_after_load": 16,
+  "warm_start_ms": 21.2,
+  "warm_start_rss_kb": 48588,
+  "rss_correction": "The artifact was recorded while scripts/benchmark.py multiplied /proc VmRSS (already KiB) by SC_PAGE_SIZE/1024=4. Every RSS field here is divided by 4 and floored; non-RSS fields are untouched."
+}

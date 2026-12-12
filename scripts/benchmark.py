@@ -33,7 +33,6 @@ import time
 from pathlib import Path
 
 CLK_TCK = os.sysconf("SC_CLK_TCK")
-PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
 
 
 def proc_stat(pid: int) -> tuple[int, int]:
@@ -58,16 +57,37 @@ def proc_status(pid: int) -> dict[str, int]:
 
 
 def rss_kb(pid: int) -> int:
-    return proc_status(pid).get("VmRSS", 0) * PAGE_KB
+    # /proc/<pid>/status reports VmRSS and friends in KiB already.
+    return proc_status(pid).get("VmRSS", 0)
 
 
 def hwm_kb(pid: int) -> int:
-    return proc_status(pid).get("VmHWM", 0) * PAGE_KB
+    return proc_status(pid).get("VmHWM", 0)
+
+
+def memory_detail(pid: int) -> dict[str, int]:
+    status = proc_status(pid)
+    return {
+        "rss_kb": status.get("VmRSS", 0),
+        "hwm_kb": status.get("VmHWM", 0),
+        "rss_anon_kb": status.get("RssAnon", 0),
+        "rss_file_kb": status.get("RssFile", 0),
+        "rss_shmem_kb": status.get("RssShmem", 0),
+        "anon_huge_kb": status.get("AnonHugePages", 0),
+        "threads": status.get("Threads", 0),
+    }
 
 
 def cpu_seconds(pid: int) -> float:
     user, system = proc_stat(pid)
     return (user + system) / CLK_TCK
+
+
+def read_thp_mode() -> str:
+    try:
+        return Path("/sys/kernel/mm/transparent_hugepage/enabled").read_text().strip()
+    except OSError:
+        return "unknown"
 
 
 def wait_ready(pid: int, port: int, timeout: float = 180.0) -> float:
@@ -160,9 +180,13 @@ def idle_windows(pid: int, duration: float, sample_interval: float = 1.0) -> dic
         readings.append(rss)
         while next_mark and elapsed >= next_mark[0]:
             mark = next_mark.pop(0)
+            detail = memory_detail(pid)
             marks[mark] = {
                 "elapsed_s": round(elapsed, 2),
-                "rss_kb": rss,
+                "rss_kb": detail["rss_kb"],
+                "rss_anon_kb": detail["rss_anon_kb"],
+                "rss_file_kb": detail["rss_file_kb"],
+                "anon_huge_kb": detail["anon_huge_kb"],
                 "cpu_seconds": round(cpu_seconds(pid) - start_cpu, 3),
                 "cpu_pct": round(
                     100.0 * (cpu_seconds(pid) - start_cpu) / max(elapsed, 0.001), 4
@@ -171,7 +195,7 @@ def idle_windows(pid: int, duration: float, sample_interval: float = 1.0) -> dic
                     "voluntary_ctxt_switches", 0
                 )
                 - start_ctxt,
-                "threads": status.get("Threads", 0),
+                "threads": detail["threads"],
             }
         if elapsed >= duration:
             break
@@ -310,6 +334,52 @@ def load_window(port: int, concurrency: int, duration: float) -> None:
         thread.join(timeout=duration + 10)
 
 
+def allocator_probe(binary: Path, work: Path, base_env: dict[str, str]) -> dict[str, dict]:
+    """Measure idle RSS for a few mimalloc settings on fresh processes.
+
+    The main measurement always runs with the environment the deployment uses.
+    These variants only answer whether allocator retention, transparent huge
+    pages or eager commit dominate idle RSS; they are not part of the before/
+    after comparison unless the deployment adopts one of them.
+    """
+    variants = {
+        "default": {},
+        "purge_delay_0": {"MIMALLOC_PURGE_DELAY": "0"},
+        "no_arena_eager_commit": {"MIMALLOC_ARENA_EAGER_COMMIT": "0"},
+        "page_commit_on_demand": {"MIMALLOC_PAGE_COMMIT_ON_DEMAND": "1"},
+        "no_thp": {"MIMALLOC_ALLOW_THP": "0"},
+        "low_retention": {
+            "MIMALLOC_ALLOW_THP": "0",
+            "MIMALLOC_ARENA_EAGER_COMMIT": "0",
+            "MIMALLOC_PURGE_DELAY": "0",
+        },
+    }
+    results: dict[str, dict] = {}
+    for name, extra in variants.items():
+        port = free_port()
+        env = base_env.copy()
+        env.update(extra)
+        env["SERVER_PORT"] = str(port)
+        env["APP_URL"] = f"http://127.0.0.1:{port}"
+        process = spawn(binary, env)
+        try:
+            wait_ready(process.pid, port)
+            time.sleep(3)
+            startup = memory_detail(process.pid)
+            # Exercise allocations, then idle long enough for the purge delay.
+            load_window(port, 8, 2.0)
+            time.sleep(10)
+            after = memory_detail(process.pid)
+            results[name] = {
+                "env": extra,
+                "startup": startup,
+                "after_light_load_idle": after,
+            }
+        finally:
+            stop(process)
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default="target/release/fileuploader")
@@ -338,6 +408,8 @@ def main() -> int:
         "commit": os.environ.get("GITHUB_SHA", ""),
         "runner": os.environ.get("RUNNER_NAME", ""),
         "cpu_count": os.cpu_count(),
+        "kernel": os.uname().release,
+        "thp_mode": read_thp_mode(),
         "binary_bytes": binary.stat().st_size,
         "idle_seconds": args.idle_seconds,
         "load_seconds": args.load_seconds,
@@ -359,6 +431,7 @@ def main() -> int:
         result["warm_start_rss_kb"] = rss_kb(process.pid)
 
         result["idle"] = idle_windows(process.pid, args.idle_seconds)
+        result["idle_detail_15m"] = memory_detail(process.pid)
         result["idle_rss_after_15m_kb"] = rss_kb(process.pid)
         result["peak_rss_idle_kb"] = hwm_kb(process.pid)
 
@@ -380,6 +453,8 @@ def main() -> int:
         result["threads_after_load"] = proc_status(process.pid).get("Threads", 0)
     finally:
         stop(process)
+
+    result["allocator_probe"] = allocator_probe(binary, work, env)
 
     Path(args.json).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps(result, indent=2, sort_keys=True))
