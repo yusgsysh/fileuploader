@@ -604,7 +604,7 @@ impl ProgressHandle {
             parts,
             mega,
         };
-        record_to_dto(&*task, &progress, downloaded, uploaded)
+        record_to_dto(&task, &progress, downloaded, uploaded)
     }
 
     fn enqueue(&self, command: DbCommand) {
