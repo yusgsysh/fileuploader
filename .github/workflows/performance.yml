@@ -1,0 +1,72 @@
+name: Performance
+
+# Reproducible startup, idle and load measurements. The runner label is pinned
+# so a baseline and its follow-up run use the same image; the results still come
+# from a shared runner, so compare only runs recorded here, never local numbers.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  measure:
+    name: Benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Measure startup, idle and load
+        run: |
+          python3 scripts/benchmark.py \
+            --binary target/release/fileuploader \
+            --workdir "$RUNNER_TEMP/bench" \
+            --json benchmark.json \
+            --idle-seconds 900 \
+            --load-seconds 10
+
+      - name: Show result
+        run: python3 -m json.tool benchmark.json
+
+      - name: Compare with the committed baseline
+        if: hashFiles('docs/benchmarks/baseline.json') != ''
+        run: |
+          python3 scripts/compare_benchmark.py \
+            docs/benchmarks/baseline.json benchmark.json || true
+
+      - name: Upload benchmark result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ github.sha }}
+          path: |
+            benchmark.json
+            ${{ runner.temp }}/bench/server.log
+          if-no-files-found: warn
+          retention-days: 30
