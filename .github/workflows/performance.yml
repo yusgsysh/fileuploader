@@ -98,6 +98,9 @@ jobs:
           pattern: "*-binary"
           merge-multiple: true
 
+      - name: Restore executable bits
+        run: chmod +x "$RUNNER_TEMP/binaries/"*
+
       - name: Measure the baseline deployment
         run: |
           python3 scripts/benchmark.py \
