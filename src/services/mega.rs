@@ -83,7 +83,7 @@ pub struct MegaService {
 
 #[derive(Debug)]
 struct CachedVersion {
-    binary: String,
+    binary: PathBuf,
     modified: Option<SystemTime>,
     version: String,
 }
