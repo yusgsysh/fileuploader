@@ -1765,8 +1765,10 @@ mod tests {
 
     #[test]
     fn a_64_mib_part_serializes_transfers_in_a_256_mib_container() {
-        let mut settings = AppSettings::default();
-        settings.part_size_bytes = 64 * MIB;
+        let settings = AppSettings {
+            part_size_bytes: 64 * MIB,
+            ..Default::default()
+        };
         let budget = TransferBudget::new(&settings, Some(256 * MIB));
         assert_eq!(budget.total_tasks, 1);
         assert_eq!((budget.pending_parts, budget.upload_concurrency), (1, 1));
