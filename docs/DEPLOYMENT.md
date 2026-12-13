@@ -150,10 +150,16 @@ Back up the `fileuploader_data` volume (SQLite and MEGA session). The MEGA tempo
 recreated; failed tasks can be retried. A safe SQLite copy is taken while the container is stopped,
 or with `sqlite3 fileuploader.db '.backup ...'` while it runs.
 
-Memory is bounded by `part_size × (max_pending_parts + upload_concurrency)` plus a per-task
-buffer, not by file size. Compose sets `mem_limit: 1g`, `cpus: 2`, and `pids_limit: 256`. Increase
-`PART_SIZE_BYTES` for very large files or slow S3 endpoints; decrease `MAX_PENDING_PARTS` and
-`UPLOAD_CONCURRENCY` on small hosts.
+Memory is bounded by
+`part_size × (max_pending_parts + upload_concurrency + 1) × (max_http_tasks + max_mega_tasks)`
+plus the ~32 MiB idle process and HTTP/TLS buffers, not by file size. The defaults
+(8 MiB parts, 2 pending, 2 uploads, 3 HTTP + 1 MEGA task) use ~160 MiB of transfer buffers
+and fit a 300 MiB container. Compose sets `mem_limit: 300m`, `memswap_limit: 300m`,
+`cpus: 2`, and `pids_limit: 256`. For files above ~78 GiB the part size is raised
+automatically to stay below S3's 10,000-part limit. Increase `PART_SIZE_BYTES` for very
+large files or slow S3 endpoints; decrease `MAX_PENDING_PARTS` and `UPLOAD_CONCURRENCY` on
+smaller hosts. Existing installations keep the values stored in the database, so change
+these in Settings rather than only in the environment.
 
 ## Troubleshooting
 

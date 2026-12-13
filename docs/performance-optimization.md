@@ -112,7 +112,35 @@ idle RSS −33.7 %, peak RSS −34.2 %, recovery RSS −31.6 %, and throughput e
 or 0.6–2.9 % higher in every load scenario (within shared-runner noise). See
 `docs/performance-benchmark.md`.
 
-## 10. CI coverage added for the changed paths
+## 10. 300 MiB transfer memory budget
+
+Files: `src/models/mod.rs`, `src/services/task_manager.rs`, `docker-compose.yml`,
+`.env.example`, `docs/DEPLOYMENT.md`
+
+The default part size is now 8 MiB instead of 16 MiB. Per task the pipeline holds
+one assembler buffer, `max_pending_parts` channel slots and
+`upload_concurrency` in-flight uploads, so the default transfer budget is
+
+```text
+8 MiB × (2 pending + 2 in-flight + 1 assembler) × (3 HTTP + 1 MEGA) = 160 MiB
+```
+
+plus the ~32 MiB idle process, HTTP chunks and TLS state. Compose now enforces
+`mem_limit: 300m` and `memswap_limit: 300m`, and
+`default_transfer_buffers_fit_the_300_mib_container` fails if a future default
+or pipeline change breaks the 240 MiB buffer ceiling.
+
+Part size is still a user setting; raising it or the concurrency raises memory
+by the same formula. A file larger than `part_size × 9,950` (about 78 GiB with
+the default) automatically uses a larger part so the S3 multipart upload stays
+within its 10,000-part limit; this preserves the default 100 GiB file limit that
+a fixed 8 MiB part would otherwise break.
+
+The lower part size costs more S3 requests but keeps the same in-flight bytes at
+concurrency 2; the measured `/healthz` benchmark is unaffected because it does
+not exercise transfers.
+
+## 11. CI coverage added for the changed paths
 
 Files: `.github/workflows/ci.yml`, `.github/workflows/performance.yml`
 

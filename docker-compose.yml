@@ -50,7 +50,7 @@ services:
       MEGA_SERVER_PATH: ${MEGA_SERVER_PATH:-mega-cmd-server}
       MEGA_WHOAMI_PATH: ${MEGA_WHOAMI_PATH:-mega-whoami}
 
-      PART_SIZE_BYTES: ${PART_SIZE_BYTES:-16777216}
+      PART_SIZE_BYTES: ${PART_SIZE_BYTES:-8388608}
       UPLOAD_CONCURRENCY: ${UPLOAD_CONCURRENCY:-2}
       HTTP_BUFFER_BYTES: ${HTTP_BUFFER_BYTES:-1048576}
       MAX_PENDING_PARTS: ${MAX_PENDING_PARTS:-2}
@@ -79,7 +79,8 @@ services:
     stop_grace_period: 40s
     security_opt:
       - no-new-privileges:true
-    mem_limit: 1g
+    mem_limit: 300m
+    memswap_limit: 300m
     cpus: 2.0
     pids_limit: 256
     logging:

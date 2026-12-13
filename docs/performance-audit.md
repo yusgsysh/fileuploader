@@ -294,6 +294,25 @@ framework entry point. The project is I/O bound, so the default is kept.
   scans use the existing blocking pool.
 - **Priority**: P3.
 
+### Follow-up — the transfer pipeline was sized for a 1 GiB container
+
+- **Location**: `AppSettings::default` (`src/models/mod.rs`), pipeline channels in
+  `src/services/task_manager.rs`, `docker-compose.yml`.
+- **Finding**: an HTTP/MEGA task holds an assembler buffer of `part_size`, a
+  pending channel of `max_pending_parts` parts and up to `upload_concurrency`
+  in-flight parts. With the old 16 MiB default, 2+2 concurrency and four task
+  slots, the worst case was ~320 MiB of transfer buffers before the ~32 MiB
+  process, which does not fit a 300 MiB container.
+- **Plan**: 8 MiB parts keep the same 2+2 pipeline depth and leave the default
+  budget at ~160 MiB; for files above ~78 GiB the part size grows automatically
+  to stay below S3's 10,000-part limit. Compose enforces 300 MiB.
+- **Compatibility risk**: existing installations keep their stored part size;
+  the operator must apply the new value in Settings. Part layout on S3 changes
+  but object content and API do not.
+- **Verification**: `default_transfer_buffers_fit_the_300_mib_container` and
+  `part_size_grows_to_keep_s3_parts_bounded` unit tests; CI.
+- **Priority**: P1 (hard limit from the operator).
+
 ## Explicitly rejected "optimisations"
 
 - Switching every `String` field to `Box<str>`/`Arc<str>`: touches the public

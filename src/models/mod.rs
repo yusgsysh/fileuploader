@@ -197,7 +197,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            part_size_bytes: 16 * 1024 * 1024,
+            part_size_bytes: 8 * 1024 * 1024,
             upload_concurrency: 2,
             http_buffer_bytes: 1024 * 1024,
             max_pending_parts: 2,

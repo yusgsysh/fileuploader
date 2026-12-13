@@ -52,6 +52,22 @@ struct RunningTask {
 /// the old fixed 500 ms cadence). Keep the same cadence on its own timer.
 const STALE_TEMP_INTERVAL: Duration = Duration::from_secs(3600);
 
+/// S3 accepts at most 10,000 parts per multipart upload. Leave a small margin
+/// so a configured 8 MiB part still uploads the default 100 GiB maximum file.
+const S3_MAX_PARTS: i64 = 9_950;
+const MIN_PART_BYTES: i64 = 5 * 1024 * 1024;
+
+/// Grow the configured part size only when a file is large enough to exceed the
+/// S3 part-count limit. Transfer memory is `part_size × (pending + in-flight)`
+/// per task, so the default stays small and only huge files pay for more.
+fn effective_part_size(configured: i64, total_bytes: Option<i64>) -> i64 {
+    let configured = configured.max(MIN_PART_BYTES);
+    match total_bytes.filter(|total| *total > 0) {
+        Some(total) => configured.max(total.div_ceil(S3_MAX_PARTS)),
+        None => configured,
+    }
+}
+
 #[derive(Clone)]
 pub struct TaskManager {
     inner: Arc<Inner>,
@@ -990,7 +1006,7 @@ impl TaskManager {
             single_object_key(&config, record, &info.filename).map_err(TaskFailure::failed)?;
         progress.set_upload(None, Some(key.clone()));
 
-        let part_size = settings.part_size_bytes as usize;
+        let part_size = effective_part_size(settings.part_size_bytes, info.total_bytes);
         let (tx, rx) = mpsc::channel(settings.max_pending_parts.max(1) as usize);
         let pipeline_cancel = token.child_token();
         let downloader_cancel = pipeline_cancel.clone();
@@ -1000,7 +1016,7 @@ impl TaskManager {
                 .stream(
                     prepared,
                     spec,
-                    part_size,
+                    part_size as usize,
                     tx,
                     http_progress,
                     downloader_cancel,
@@ -1028,7 +1044,7 @@ impl TaskManager {
                 progress.clone(),
                 settings.upload_concurrency as usize,
                 settings.max_retries as u32,
-                settings.part_size_bytes,
+                part_size,
             )
             .await;
         if upload.is_err() {
@@ -1147,14 +1163,8 @@ impl TaskManager {
                 return Err(TaskFailure::cancelled());
             }
             progress.reset_parts();
-            let expected_parts = if settings.part_size_bytes > 0 {
-                Some(
-                    ((file.size + settings.part_size_bytes - 1) / settings.part_size_bytes)
-                        as usize,
-                )
-            } else {
-                None
-            };
+            let file_part_size = effective_part_size(settings.part_size_bytes, Some(file.size));
+            let expected_parts = Some(file.size.div_ceil(file_part_size) as usize);
             progress.set_parts_total(expected_parts);
             progress.set_mega(Some(MegaProgress {
                 process_state: "uploading".into(),
@@ -1170,9 +1180,9 @@ impl TaskManager {
             let sender_cancel = file_cancel.clone();
             let path = file.local_path.clone();
             let expected_size = file.size;
-            let file_part_size = settings.part_size_bytes as usize;
+            let sender_part_size = file_part_size as usize;
             let sender = tokio::spawn(async move {
-                stream_local_file(&path, expected_size, file_part_size, tx, sender_cancel).await
+                stream_local_file(&path, expected_size, sender_part_size, tx, sender_cancel).await
             });
             let request = UploadRequest {
                 bucket: record.bucket.clone(),
@@ -1194,7 +1204,7 @@ impl TaskManager {
                     progress.clone(),
                     settings.upload_concurrency as usize,
                     settings.max_retries as u32,
-                    settings.part_size_bytes,
+                    file_part_size,
                 )
                 .await;
             if upload.is_err() {
@@ -1582,5 +1592,48 @@ async fn send_file_part(
         result = tx.send(StreamPart::Part { number, data }) => {
             result.map_err(|_| "Upload stream closed".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: i64 = 1024 * 1024;
+    const GIB: i64 = 1024 * MIB;
+
+    #[test]
+    fn part_size_stays_configured_for_normal_files() {
+        assert_eq!(effective_part_size(8 * MIB, None), 8 * MIB);
+        assert_eq!(effective_part_size(8 * MIB, Some(50 * GIB)), 8 * MIB);
+        assert_eq!(effective_part_size(8 * MIB, Some(0)), 8 * MIB);
+        assert_eq!(effective_part_size(MIB, None), MIN_PART_BYTES);
+    }
+
+    #[test]
+    fn part_size_grows_to_keep_s3_parts_bounded() {
+        let total = 100 * GIB;
+        let part = effective_part_size(8 * MIB, Some(total));
+        assert!(part > 8 * MIB);
+        assert!(
+            total.div_ceil(part) <= S3_MAX_PARTS,
+            "100 GiB must stay below the S3 part-count limit"
+        );
+    }
+
+    #[test]
+    fn default_transfer_buffers_fit_the_300_mib_container() {
+        let settings = AppSettings::default();
+        let largest = settings.max_file_bytes.max(settings.mega_max_task_bytes);
+        let part = effective_part_size(settings.part_size_bytes, Some(largest));
+        // One assembler buffer per task plus the pending channel plus in-flight
+        // uploads. Other per-task allocations are HTTP chunks and TLS state.
+        let per_task = (settings.upload_concurrency + settings.max_pending_parts + 1) * part;
+        let tasks = settings.max_http_tasks + settings.max_mega_tasks;
+        let buffers = per_task * tasks;
+        assert!(
+            buffers <= 240 * MIB,
+            "transfer buffers ({buffers} B) must leave headroom in the 300 MiB container"
+        );
     }
 }
