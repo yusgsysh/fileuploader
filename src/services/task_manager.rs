@@ -1012,7 +1012,13 @@ impl TaskManager {
             single_object_key(&config, record, &info.filename).map_err(TaskFailure::failed)?;
         progress.set_upload(None, Some(key.clone()));
 
-        let part_size = effective_part_size(settings.part_size_bytes, info.total_bytes);
+        // Without Content-Length the size is unknown, so size the parts for the
+        // largest file this deployment accepts. That keeps an allowed file
+        // below S3's 10,000-part limit instead of failing near 80 GiB.
+        let sizing_total = info
+            .total_bytes
+            .or_else(|| (settings.max_file_bytes > 0).then_some(settings.max_file_bytes));
+        let part_size = effective_part_size(settings.part_size_bytes, sizing_total);
         let (tx, rx) = mpsc::channel(settings.max_pending_parts.max(1) as usize);
         let pipeline_cancel = token.child_token();
         let downloader_cancel = pipeline_cancel.clone();
