@@ -1749,17 +1749,13 @@ mod tests {
         let settings = AppSettings::default();
         let budget = TransferBudget::new(&settings, Some(256 * MIB));
         assert_eq!(budget.total_tasks, 3);
-        assert_eq!(
-            (budget.pending_parts, budget.upload_concurrency),
-            (1, 1)
-        );
+        assert_eq!((budget.pending_parts, budget.upload_concurrency), (1, 1));
         assert!(!budget.limited);
 
         let largest = settings.max_file_bytes.max(settings.mega_max_task_bytes);
         let part = effective_part_size(settings.part_size_bytes, Some(largest));
-        let per_task =
-            (budget.pending_parts + budget.upload_concurrency + 1) as i64 * part
-                + TASK_OVERHEAD_BYTES;
+        let per_task = (budget.pending_parts + budget.upload_concurrency + 1) as i64 * part
+            + TASK_OVERHEAD_BYTES;
         let buffers = per_task * budget.total_tasks as i64;
         assert!(
             buffers + MEMORY_RESERVE_BYTES <= 256 * MIB,
@@ -1773,10 +1769,7 @@ mod tests {
         settings.part_size_bytes = 64 * MIB;
         let budget = TransferBudget::new(&settings, Some(256 * MIB));
         assert_eq!(budget.total_tasks, 1);
-        assert_eq!(
-            (budget.pending_parts, budget.upload_concurrency),
-            (1, 1)
-        );
+        assert_eq!((budget.pending_parts, budget.upload_concurrency), (1, 1));
         assert!(budget.limited);
     }
 
@@ -1785,10 +1778,7 @@ mod tests {
         let settings = AppSettings::default();
         let budget = TransferBudget::new(&settings, None);
         assert_eq!(budget.total_tasks, 3);
-        assert_eq!(
-            (budget.pending_parts, budget.upload_concurrency),
-            (1, 1)
-        );
+        assert_eq!((budget.pending_parts, budget.upload_concurrency), (1, 1));
         assert!(!budget.limited);
     }
 }
