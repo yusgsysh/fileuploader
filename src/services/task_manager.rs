@@ -63,9 +63,15 @@ const MIN_PART_BYTES: i64 = 5 * 1024 * 1024;
 fn effective_part_size(configured: i64, total_bytes: Option<i64>) -> i64 {
     let configured = configured.max(MIN_PART_BYTES);
     match total_bytes.filter(|total| *total > 0) {
-        Some(total) => configured.max(total.div_ceil(S3_MAX_PARTS)),
+        Some(total) => configured.max(ceil_div(total, S3_MAX_PARTS)),
         None => configured,
     }
+}
+
+// `i64::div_ceil` is still behind `int_roundings` on the CI toolchain.
+#[allow(clippy::manual_div_ceil)]
+fn ceil_div(value: i64, divisor: i64) -> i64 {
+    value / divisor + if value % divisor == 0 { 0 } else { 1 }
 }
 
 #[derive(Clone)]
@@ -1164,7 +1170,7 @@ impl TaskManager {
             }
             progress.reset_parts();
             let file_part_size = effective_part_size(settings.part_size_bytes, Some(file.size));
-            let expected_parts = Some(file.size.div_ceil(file_part_size) as usize);
+            let expected_parts = Some(ceil_div(file.size, file_part_size) as usize);
             progress.set_parts_total(expected_parts);
             progress.set_mega(Some(MegaProgress {
                 process_state: "uploading".into(),
@@ -1616,7 +1622,7 @@ mod tests {
         let part = effective_part_size(8 * MIB, Some(total));
         assert!(part > 8 * MIB);
         assert!(
-            total.div_ceil(part) <= S3_MAX_PARTS,
+            ceil_div(total, part) <= S3_MAX_PARTS,
             "100 GiB must stay below the S3 part-count limit"
         );
     }
