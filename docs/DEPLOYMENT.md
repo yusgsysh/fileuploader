@@ -153,13 +153,18 @@ or with `sqlite3 fileuploader.db '.backup ...'` while it runs.
 Memory is bounded by
 `part_size × (max_pending_parts + upload_concurrency + 1) × (max_http_tasks + max_mega_tasks)`
 plus the ~32 MiB idle process and HTTP/TLS buffers, not by file size. The defaults
-(8 MiB parts, 2 pending, 2 uploads, 3 HTTP + 1 MEGA task) use ~160 MiB of transfer buffers
-and fit a 300 MiB container. Compose sets `mem_limit: 300m`, `memswap_limit: 300m`,
-`cpus: 2`, and `pids_limit: 256`. For files above ~78 GiB the part size is raised
-automatically to stay below S3's 10,000-part limit. Increase `PART_SIZE_BYTES` for very
-large files or slow S3 endpoints; decrease `MAX_PENDING_PARTS` and `UPLOAD_CONCURRENCY` on
-smaller hosts. Existing installations keep the values stored in the database, so change
-these in Settings rather than only in the environment.
+(16 MiB parts, 1 pending, 1 upload, 2 HTTP + 1 MEGA task) use 144 MiB of transfer buffers
+and fit a 256 MiB container. Compose sets `mem_limit: 256m`, `memswap_limit: 256m`,
+`cpus: 2`, and `pids_limit: 256`. The server reads the container's cgroup memory limit
+and reduces task concurrency and pipeline depth when the configured settings would exceed
+it (for example, 64 MiB parts allow one transfer at a time). For files above ~155 GiB the
+part size is raised automatically to stay below S3's 10,000-part limit; a very large
+`MAX_FILE_BYTES` can therefore require more per-task memory, in which case raise the
+container limit or lower the file limit. Increase
+`PART_SIZE_BYTES` for very large files or slow S3 endpoints; decrease `MAX_PENDING_PARTS`
+and `UPLOAD_CONCURRENCY` on smaller hosts. Existing installations keep the values stored
+in the database, so change these in Settings rather than only in the environment; the
+memory budget still clamps the effective concurrency.
 
 ## Troubleshooting
 

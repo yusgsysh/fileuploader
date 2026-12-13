@@ -302,15 +302,18 @@ framework entry point. The project is I/O bound, so the default is kept.
   pending channel of `max_pending_parts` parts and up to `upload_concurrency`
   in-flight parts. With the old 16 MiB default, 2+2 concurrency and four task
   slots, the worst case was ~320 MiB of transfer buffers before the ~32 MiB
-  process, which does not fit a 300 MiB container.
-- **Plan**: 8 MiB parts keep the same 2+2 pipeline depth and leave the default
-  budget at ~160 MiB; for files above ~78 GiB the part size grows automatically
-  to stay below S3's 10,000-part limit. Compose enforces 300 MiB.
-- **Compatibility risk**: existing installations keep their stored part size;
-  the operator must apply the new value in Settings. Part layout on S3 changes
+  process, which does not fit a 256–300 MiB container.
+- **Plan**: 16 MiB parts with a 1+1 pipeline and three task slots use 144 MiB.
+  The task manager also reads the cgroup memory limit and clamps effective task
+  slots and pipeline depth (a 64 MiB part becomes one transfer at a time in
+  256 MiB). Compose enforces 256 MiB.
+- **Compatibility risk**: stored settings are unchanged; only effective
+  concurrency is clamped, and the reduction is logged. Part layout on S3 changes
   but object content and API do not.
-- **Verification**: `default_transfer_buffers_fit_the_300_mib_container` and
-  `part_size_grows_to_keep_s3_parts_bounded` unit tests; CI.
+- **Verification**: `default_budget_fits_the_256_mib_container`,
+  `a_64_mib_part_serializes_transfers_in_a_256_mib_container`,
+  `without_a_memory_limit_the_configured_concurrency_is_used` and
+  `part_size_grows_to_keep_s3_parts_bounded`; CI.
 - **Priority**: P1 (hard limit from the operator).
 
 ## Explicitly rejected "optimisations"

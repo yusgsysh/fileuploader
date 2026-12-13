@@ -53,13 +53,14 @@ struct RunningTask {
 const STALE_TEMP_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// S3 accepts at most 10,000 parts per multipart upload. Leave a small margin
-/// so a configured 8 MiB part still uploads the default 100 GiB maximum file.
+/// so a configured part size still covers the default maximum file.
 const S3_MAX_PARTS: i64 = 9_950;
 const MIN_PART_BYTES: i64 = 5 * 1024 * 1024;
 
 /// Grow the configured part size only when a file is large enough to exceed the
-/// S3 part-count limit. Transfer memory is `part_size × (pending + in-flight)`
-/// per task, so the default stays small and only huge files pay for more.
+/// S3 part-count limit. Transfer memory is
+/// `part_size × (pending + in-flight + assembler)` per task, so this only lets
+/// already-large files grow further.
 fn effective_part_size(configured: i64, total_bytes: Option<i64>) -> i64 {
     let configured = configured.max(MIN_PART_BYTES);
     match total_bytes.filter(|total| *total > 0) {
@@ -72,6 +73,94 @@ fn effective_part_size(configured: i64, total_bytes: Option<i64>) -> i64 {
 #[allow(clippy::manual_div_ceil)]
 fn ceil_div(value: i64, divisor: i64) -> i64 {
     value / divisor + if value % divisor == 0 { 0 } else { 1 }
+}
+
+/// Idle process, SQLite, TLS and allocator headroom kept outside the transfer
+/// buffers. The 256 MiB container measured ~32 MiB idle; this leaves room for
+/// request traffic and fragmentation.
+const MEMORY_RESERVE_BYTES: i64 = 64 * 1024 * 1024;
+/// HTTP chunk, TLS and request bookkeeping per active task.
+const TASK_OVERHEAD_BYTES: i64 = 8 * 1024 * 1024;
+
+/// Effective transfer concurrency derived from the configured pipeline and the
+/// container memory limit. A 16 MiB part needs three parts in memory per task
+/// (forming, queued, in flight), so a 256 MiB container runs three transfers
+/// with a single pending and single in-flight part each instead of being
+/// OOM-killed.
+#[derive(Clone, Copy, Debug)]
+struct TransferBudget {
+    total_tasks: usize,
+    pending_parts: usize,
+    upload_concurrency: usize,
+    limited: bool,
+}
+
+impl TransferBudget {
+    fn new(settings: &AppSettings, memory_limit: Option<i64>) -> Self {
+        let configured_total = (settings.max_http_tasks + settings.max_mega_tasks).max(1) as usize;
+        let configured_pending = settings.max_pending_parts.max(1) as usize;
+        let configured_upload = settings.upload_concurrency.max(1) as usize;
+        // The largest file the deployment accepts may need a bigger part to stay
+        // below the S3 part limit; budget for that size, not only the setting.
+        let largest_file = settings.max_file_bytes.max(settings.mega_max_task_bytes);
+        let part_size = if largest_file > 0 {
+            effective_part_size(settings.part_size_bytes, Some(largest_file))
+        } else {
+            settings.part_size_bytes.max(1)
+        };
+        let Some(limit) = memory_limit else {
+            return Self {
+                total_tasks: configured_total,
+                pending_parts: configured_pending,
+                upload_concurrency: configured_upload,
+                limited: false,
+            };
+        };
+
+        // Keep at least one minimal task even if the limit is below the reserve
+        // (a 64 MiB part cannot be made smaller without changing the setting).
+        let available = (limit - MEMORY_RESERVE_BYTES).max(part_size * 3);
+        let slots = (available / (part_size * 3 + TASK_OVERHEAD_BYTES)).max(1) as usize;
+        let total_tasks = configured_total.min(slots).max(1);
+        let per_task = available / total_tasks as i64;
+        let max_parts = ((per_task - TASK_OVERHEAD_BYTES) / part_size).max(3) as usize;
+        let pipeline = max_parts.saturating_sub(1);
+        let pending_parts = configured_pending.min(pipeline.saturating_sub(1).max(1));
+        let upload_concurrency =
+            configured_upload.min(pipeline.saturating_sub(pending_parts).max(1));
+        Self {
+            total_tasks,
+            pending_parts,
+            upload_concurrency,
+            limited: total_tasks < configured_total
+                || pending_parts < configured_pending
+                || upload_concurrency < configured_upload,
+        }
+    }
+}
+
+/// The container's hard memory limit, when one is set. cgroup v2 is the normal
+/// Docker/Podman path; the v1 file is a fallback for older hosts.
+fn container_memory_limit() -> Option<i64> {
+    for path in [
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    ] {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let raw = raw.trim();
+        if raw.eq_ignore_ascii_case("max") {
+            return None;
+        }
+        if let Ok(value) = raw.parse::<i64>()
+            && value > 0
+            && value < (1i64 << 50)
+        {
+            return Some(value);
+        }
+    }
+    None
 }
 
 #[derive(Clone)]
@@ -87,6 +176,7 @@ struct Inner {
     progress: ProgressRegistry,
     tokens: StdRwLock<HashMap<String, RunningTask>>,
     gates: Gates,
+    transfer: StdRwLock<TransferBudget>,
     events: tokio::sync::broadcast::Sender<crate::models::ServerEvent>,
     started_at: std::time::Instant,
 }
@@ -194,7 +284,16 @@ impl TaskManager {
         events: tokio::sync::broadcast::Sender<crate::models::ServerEvent>,
     ) -> Self {
         let snapshot = settings.read().await.clone();
-        let total = (snapshot.max_http_tasks + snapshot.max_mega_tasks).max(1) as usize;
+        let transfer = TransferBudget::new(&snapshot, container_memory_limit());
+        if transfer.limited {
+            warn!(
+                total_tasks = transfer.total_tasks,
+                pending_parts = transfer.pending_parts,
+                upload_concurrency = transfer.upload_concurrency,
+                "reduced transfer concurrency to fit the container memory limit"
+            );
+        }
+        let total = transfer.total_tasks;
         let progress = ProgressRegistry::new(db.clone(), events.clone());
         Self {
             inner: Arc::new(Inner {
@@ -209,6 +308,7 @@ impl TaskManager {
                     http: DynamicGate::new(snapshot.max_http_tasks.max(1) as usize),
                     mega: DynamicGate::new(snapshot.max_mega_tasks.max(1) as usize),
                 },
+                transfer: StdRwLock::new(transfer),
                 events,
                 started_at: std::time::Instant::now(),
             }),
@@ -621,8 +721,16 @@ impl TaskManager {
             .map_err(|e| AppError::internal(e.to_string()))?;
         self.inner.db.save_settings(&settings).await?;
         *self.inner.settings.write().await = settings.clone();
-        let total = settings.max_http_tasks + settings.max_mega_tasks;
-        self.inner.gates.total.set_limit(total.max(1) as usize);
+        let transfer = TransferBudget::new(&settings, container_memory_limit());
+        if transfer.limited {
+            warn!(
+                total_tasks = transfer.total_tasks,
+                pending_parts = transfer.pending_parts,
+                upload_concurrency = transfer.upload_concurrency,
+                "reduced transfer concurrency to fit the container memory limit"
+            );
+        }
+        self.inner.gates.total.set_limit(transfer.total_tasks);
         self.inner
             .gates
             .http
@@ -631,6 +739,7 @@ impl TaskManager {
             .gates
             .mega
             .set_limit(settings.max_mega_tasks.max(1) as usize);
+        *self.inner.transfer.write().unwrap() = transfer;
         info!("settings updated");
         Ok(settings)
     }
@@ -1019,7 +1128,8 @@ impl TaskManager {
             .total_bytes
             .or_else(|| (settings.max_file_bytes > 0).then_some(settings.max_file_bytes));
         let part_size = effective_part_size(settings.part_size_bytes, sizing_total);
-        let (tx, rx) = mpsc::channel(settings.max_pending_parts.max(1) as usize);
+        let transfer = *self.inner.transfer.read().unwrap();
+        let (tx, rx) = mpsc::channel(transfer.pending_parts);
         let pipeline_cancel = token.child_token();
         let downloader_cancel = pipeline_cancel.clone();
         let http_progress = progress.clone();
@@ -1054,7 +1164,7 @@ impl TaskManager {
                 rx,
                 pipeline_cancel.clone(),
                 progress.clone(),
-                settings.upload_concurrency as usize,
+                transfer.upload_concurrency,
                 settings.max_retries as u32,
                 part_size,
             )
@@ -1169,6 +1279,7 @@ impl TaskManager {
         }
         let total_files = download.files.len();
         progress.set_stage(TaskStage::Uploading);
+        let transfer = *self.inner.transfer.read().unwrap();
         let mut uploaded_total = 0i64;
         for (index, (file, key)) in download.files.iter().zip(keys.iter()).enumerate() {
             if token.is_cancelled() {
@@ -1187,7 +1298,7 @@ impl TaskManager {
                 current_file: Some(file.relative_path.to_string_lossy().to_string()),
                 percentage: Some(100.0),
             }));
-            let (tx, rx) = mpsc::channel(settings.max_pending_parts.max(1) as usize);
+            let (tx, rx) = mpsc::channel(transfer.pending_parts);
             let file_cancel = token.child_token();
             let sender_cancel = file_cancel.clone();
             let path = file.local_path.clone();
@@ -1214,7 +1325,7 @@ impl TaskManager {
                     rx,
                     file_cancel.clone(),
                     progress.clone(),
-                    settings.upload_concurrency as usize,
+                    transfer.upload_concurrency,
                     settings.max_retries as u32,
                     file_part_size,
                 )
@@ -1616,36 +1727,68 @@ mod tests {
 
     #[test]
     fn part_size_stays_configured_for_normal_files() {
-        assert_eq!(effective_part_size(8 * MIB, None), 8 * MIB);
-        assert_eq!(effective_part_size(8 * MIB, Some(50 * GIB)), 8 * MIB);
-        assert_eq!(effective_part_size(8 * MIB, Some(0)), 8 * MIB);
+        assert_eq!(effective_part_size(16 * MIB, None), 16 * MIB);
+        assert_eq!(effective_part_size(16 * MIB, Some(50 * GIB)), 16 * MIB);
+        assert_eq!(effective_part_size(16 * MIB, Some(0)), 16 * MIB);
         assert_eq!(effective_part_size(MIB, None), MIN_PART_BYTES);
     }
 
     #[test]
     fn part_size_grows_to_keep_s3_parts_bounded() {
-        let total = 100 * GIB;
-        let part = effective_part_size(8 * MIB, Some(total));
-        assert!(part > 8 * MIB);
+        let total = 1024 * GIB;
+        let part = effective_part_size(16 * MIB, Some(total));
+        assert!(part > 16 * MIB);
         assert!(
             ceil_div(total, part) <= S3_MAX_PARTS,
-            "100 GiB must stay below the S3 part-count limit"
+            "1 TiB must stay below the S3 part-count limit"
         );
     }
 
     #[test]
-    fn default_transfer_buffers_fit_the_300_mib_container() {
+    fn default_budget_fits_the_256_mib_container() {
         let settings = AppSettings::default();
+        let budget = TransferBudget::new(&settings, Some(256 * MIB));
+        assert_eq!(budget.total_tasks, 3);
+        assert_eq!(
+            (budget.pending_parts, budget.upload_concurrency),
+            (1, 1)
+        );
+        assert!(!budget.limited);
+
         let largest = settings.max_file_bytes.max(settings.mega_max_task_bytes);
         let part = effective_part_size(settings.part_size_bytes, Some(largest));
-        // One assembler buffer per task plus the pending channel plus in-flight
-        // uploads. Other per-task allocations are HTTP chunks and TLS state.
-        let per_task = (settings.upload_concurrency + settings.max_pending_parts + 1) * part;
-        let tasks = settings.max_http_tasks + settings.max_mega_tasks;
-        let buffers = per_task * tasks;
+        let per_task =
+            (budget.pending_parts + budget.upload_concurrency + 1) as i64 * part
+                + TASK_OVERHEAD_BYTES;
+        let buffers = per_task * budget.total_tasks as i64;
         assert!(
-            buffers <= 240 * MIB,
-            "transfer buffers ({buffers} B) must leave headroom in the 300 MiB container"
+            buffers + MEMORY_RESERVE_BYTES <= 256 * MIB,
+            "transfer buffers ({buffers} B) plus reserve must fit 256 MiB"
         );
+    }
+
+    #[test]
+    fn a_64_mib_part_serializes_transfers_in_a_256_mib_container() {
+        let mut settings = AppSettings::default();
+        settings.part_size_bytes = 64 * MIB;
+        let budget = TransferBudget::new(&settings, Some(256 * MIB));
+        assert_eq!(budget.total_tasks, 1);
+        assert_eq!(
+            (budget.pending_parts, budget.upload_concurrency),
+            (1, 1)
+        );
+        assert!(budget.limited);
+    }
+
+    #[test]
+    fn without_a_memory_limit_the_configured_concurrency_is_used() {
+        let settings = AppSettings::default();
+        let budget = TransferBudget::new(&settings, None);
+        assert_eq!(budget.total_tasks, 3);
+        assert_eq!(
+            (budget.pending_parts, budget.upload_concurrency),
+            (1, 1)
+        );
+        assert!(!budget.limited);
     }
 }
