@@ -95,19 +95,22 @@ sub-millisecond change; it matters after a crash that left a large tree.
 
 Files: `Dockerfile`, `Containerfile`, `docker-compose.yml`
 
-A fresh process probe measured 49.5 MiB idle RSS: 24.4 MiB anonymous and
-25.1 MiB file-backed (the release binary is ~36 MB on disk). mimalloc v3's
-default `arena_eager_commit=2` eagerly commits 4 MiB arena segments per thread
-on Linux overcommit hosts. Setting `MIMALLOC_ARENA_EAGER_COMMIT=0` before the
-process starts measured 33.1 MiB total / 8.0 MiB anonymous. `ALLOW_THP=0` and
-`PURGE_DELAY=0` variants were no better, and `AnonHugePages` stayed 0, so the
-win is the eager arena commit rather than huge pages.
+A fresh process probe measured 48.2 MiB idle RSS under the default policy:
+24.4 MiB anonymous and 23.8 MiB file-backed (the release binary is ~36 MB on
+disk). mimalloc v3's default `arena_eager_commit=2` eagerly commits 4 MiB arena
+segments per thread on Linux overcommit hosts. Setting
+`MIMALLOC_ARENA_EAGER_COMMIT=0` before the process starts measured 32.5 MiB
+total / 8.1 MiB anonymous, and the full 15-minute idle run measured 31.5 MiB
+instead of 47.6 MiB. `ALLOW_THP=0` and `PURGE_DELAY=0` variants were no better,
+and `AnonHugePages` stayed 0, so the win is the eager arena commit rather than
+huge pages.
 
 The setting is in the container runtime environment because mimalloc reads it
-before the application can export `.env`. The Performance workflow measures the
-optimized binary with the same setting and compares throughput with the baseline
-deployment on the same runner. If load throughput regresses, the setting is
-reverted and only the code changes remain.
+before the application can export `.env`. The Performance workflow measured the
+optimized deployment against the baseline deployment on the same runner:
+idle RSS −33.7 %, peak RSS −34.2 %, recovery RSS −31.6 %, and throughput equal
+or 0.6–2.9 % higher in every load scenario (within shared-runner noise). See
+`docs/performance-benchmark.md`.
 
 ## 10. CI coverage added for the changed paths
 

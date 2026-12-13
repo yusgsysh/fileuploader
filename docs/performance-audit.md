@@ -256,13 +256,14 @@ framework entry point. The project is I/O bound, so the default is kept.
 - **Location**: `src/main.rs:4` (mimalloc), `Dockerfile`/`Containerfile` runtime
   environment.
 - **Impact**: mimalloc v3's default `arena_eager_commit=2` means an arena on a
-  Linux overcommit host commits 4 MiB segments eagerly. A probe on the
-  benchmark runner measured idle RSS at 49.5 MiB, split into 24.4 MiB anonymous
-  (`RssAnon`) and 25.1 MiB file-backed (`RssFile`, mostly the 36 MB binary).
-  A fresh process with `MIMALLOC_ARENA_EAGER_COMMIT=0` measured 33.1 MiB total
-  and 8.0 MiB anonymous. `MIMALLOC_ALLOW_THP=0` and
-  `MIMALLOC_PURGE_DELAY=0` were individually similar or weaker; there was no
-  `AnonHugePages` use to blame.
+  Linux overcommit host commits 4 MiB segments eagerly. On the benchmark runner
+  the deployed baseline idled at 47.6 MiB RSS, split into 23.8 MiB anonymous
+  (`RssAnon`) and 23.7 MiB file-backed (`RssFile`, mostly the 36 MB binary). A
+  fresh process probe measured 48.2 MiB at startup under the default policy and
+  32.5 MiB with `MIMALLOC_ARENA_EAGER_COMMIT=0`; after a light load the split was
+  49.1 MiB vs 33.1 MiB. `MIMALLOC_ALLOW_THP=0` was similar and
+  `MIMALLOC_PURGE_DELAY=0` weaker; `AnonHugePages` stayed 0, so eager arena
+  commit, not huge pages, was the cause.
 - **Plan**: adopt `MIMALLOC_ARENA_EAGER_COMMIT=0` in the container runtime
   environment (Dockerfile/Containerfile and Compose), where it is defined before
   the process starts. Verify load throughput with the same-workflow A/B run; if
