@@ -71,7 +71,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
+    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
       <div className="pointer-events-none absolute inset-0 -z-10">
         <div className="absolute left-1/2 top-0 h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-cyan-100/60 blur-3xl" />
         <div className="absolute bottom-0 right-1/4 h-[360px] w-[520px] rounded-full bg-indigo-100/50 blur-3xl" />
@@ -82,7 +82,7 @@ export function LoginPage() {
           <Logo />
         </div>
 
-        <div className="panel overflow-hidden p-6 shadow-panel sm:p-8">
+        <div className="panel overflow-hidden p-5 shadow-panel sm:p-8">
           <div className="mb-6 flex items-start gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-cyan-200 bg-cyan-50 text-cyan-700">
               {setupRequired ? (
@@ -124,13 +124,13 @@ export function LoginPage() {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="••••••••"
-                  className="pl-10 pr-11"
+                  className="pl-10 pr-12"
                   autoComplete={setupRequired ? "new-password" : "current-password"}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((value) => !value)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 transition-colors hover:text-slate-700"
+                  className="absolute right-1 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-lg text-slate-500 transition-colors hover:text-slate-700"
                   aria-label={showPassword ? "隐藏密码" : "显示密码"}
                 >
                   {showPassword ? (

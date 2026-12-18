@@ -146,14 +146,14 @@ export function HomePage() {
   return (
     <div className="mx-auto w-full max-w-4xl animate-fade-up">
       <Card className="overflow-hidden">
-        <div className="flex items-center gap-2.5 border-b border-slate-200 px-5 py-4 sm:px-6">
+        <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-4 sm:px-6">
           <div className="grid h-8 w-8 place-items-center rounded-lg bg-cyan-50 text-cyan-700">
             <Link2 className="h-4 w-4" />
           </div>
           <h2 className="text-sm font-semibold text-slate-900">新建传输任务</h2>
         </div>
 
-        <form onSubmit={submit} className="space-y-6 p-5 sm:p-6">
+        <form onSubmit={submit} className="space-y-6 p-4 sm:p-6">
           <Field label="下载链接">
             <div className="relative">
               <Link2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -161,11 +161,11 @@ export function HomePage() {
                 value={form.url}
                 onChange={(event) => update("url", event.target.value)}
                 placeholder="https://example.com/archive.zip 或 https://mega.nz/file/..."
-                className="h-12 pl-10 pr-24 text-sm"
+                className="h-12 pl-10 text-base sm:pr-24 sm:text-sm"
                 autoFocus
                 spellCheck={false}
               />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2">
+              <div className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 sm:block">
                 {detected ? (
                   <SourceBadge source={detected} />
                 ) : (
@@ -175,6 +175,12 @@ export function HomePage() {
                 )}
               </div>
             </div>
+            {detected ? (
+              <div className="mt-2 flex items-center gap-2 sm:hidden">
+                <SourceBadge source={detected} />
+                <span className="text-[11px] text-slate-500">已识别下载来源</span>
+              </div>
+            ) : null}
           </Field>
 
           {detected === "mega" ? (
@@ -309,12 +315,12 @@ export function HomePage() {
                   value={form.headers_text}
                   onChange={(event) => update("headers_text", event.target.value)}
                   placeholder={"X-Api-Key: …\nAccept-Language: en-US"}
-                  className="min-h-[96px] font-mono text-xs"
+                  className="min-h-[96px] font-mono text-base sm:text-xs"
                   spellCheck={false}
                 />
               </Field>
-              <div className="sm:col-span-2 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-                <div className="text-xs font-medium text-amber-800">允许覆盖已有对象</div>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 sm:col-span-2">
+                <div className="min-w-0 text-xs font-medium text-amber-800">允许覆盖已有对象</div>
                 <Switch
                   checked={form.allow_overwrite}
                   onCheckedChange={(value) => update("allow_overwrite", value)}
@@ -344,7 +350,7 @@ export function HomePage() {
               type="submit"
               size="lg"
               disabled={create.isPending || !form.url.trim() || !configs?.length}
-              className="min-w-[180px]"
+              className="w-full sm:w-auto sm:min-w-[180px]"
             >
               {create.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

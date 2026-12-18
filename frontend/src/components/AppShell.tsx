@@ -31,7 +31,7 @@ export function AppShell() {
   });
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-dvh">
       <div className="pointer-events-none fixed inset-0 -z-10 bg-grid-faint bg-[size:56px_56px] opacity-40 [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)]" />
       <div className="mx-auto flex w-full max-w-[1500px]">
         <aside className="sticky top-0 hidden h-screen w-[260px] shrink-0 flex-col border-r border-slate-200 px-5 py-6 lg:flex">
@@ -138,7 +138,7 @@ export function AppShell() {
         </aside>
 
         <div className="min-w-0 flex-1">
-          <header className="sticky top-0 z-30 border-b border-slate-200 bg-background/75 px-4 py-3 backdrop-blur-xl lg:hidden">
+          <header className="sticky top-0 z-30 border-b border-slate-200 bg-background/80 px-4 pb-3 pt-[calc(0.75rem_+_env(safe-area-inset-top))] backdrop-blur-xl lg:hidden">
             <div className="flex items-center justify-between gap-3">
               <Logo compact />
               <nav className="flex items-center gap-1">
@@ -149,7 +149,7 @@ export function AppShell() {
                     end={item.end}
                     className={({ isActive }) =>
                       cn(
-                        "rounded-lg p-2 text-slate-600",
+                        "grid h-11 w-11 place-items-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100",
                         isActive && "bg-cyan-50 text-cyan-700",
                       )
                     }
@@ -161,7 +161,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => void logout()}
-                  className="rounded-lg p-2 text-slate-500 transition-colors hover:text-rose-600"
+                  className="grid h-11 w-11 place-items-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-rose-600"
                   aria-label="退出登录"
                 >
                   <LogOut className="h-5 w-5" />
@@ -170,10 +170,10 @@ export function AppShell() {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1240px] px-4 py-6 sm:px-6 lg:px-10 lg:py-9">
+          <main className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 sm:py-6 lg:px-10 lg:py-9">
             <Outlet />
           </main>
-          <footer className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-2 px-4 pb-8 text-[11px] text-slate-600 sm:px-6 lg:px-10">
+          <footer className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center justify-between gap-2 px-4 pb-[calc(2rem_+_env(safe-area-inset-bottom))] text-[11px] text-slate-600 sm:px-6 lg:px-10">
             <span className="inline-flex items-center gap-1.5">
               <span className={cn("h-1.5 w-1.5 rounded-full", connected ? "bg-emerald-500" : "bg-amber-500")} />
               {connected ? "SSE 已连接" : "SSE 重连中"}

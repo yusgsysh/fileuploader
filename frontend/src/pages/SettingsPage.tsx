@@ -50,7 +50,7 @@ export function SettingsPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">设置</h1>
       </div>
 
-      <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:flex sm:flex-wrap sm:gap-1.5">
         {(
           [
             ["transfer", "传输引擎", Gauge],
@@ -63,13 +63,13 @@ export function SettingsPage() {
             key={key}
             onClick={() => setTab(key)}
             className={cn(
-              "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors",
+              "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-[11px] font-medium transition-colors sm:min-h-0 sm:gap-2 sm:px-4 sm:text-xs",
               tab === key
                 ? "bg-white text-slate-900 shadow-sm"
                 : "text-slate-500 hover:text-slate-700",
             )}
           >
-            <Icon className="h-3.5 w-3.5" />
+            <Icon className="h-3.5 w-3.5 shrink-0" />
             {label}
           </button>
         ))}
@@ -363,11 +363,12 @@ function MegaSettings({ state }: { state: SettingsState }) {
               />
             </Field>
           </div>
-          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-            <div className="text-xs font-medium text-slate-800">自动启动 MEGAcmd 服务</div>
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="min-w-0 text-xs font-medium text-slate-800">自动启动 MEGAcmd 服务</div>
             <Switch
               checked={settings.mega_auto_start_server}
               onCheckedChange={(value) => update("mega_auto_start_server", value)}
+              label="自动启动 MEGAcmd 服务"
             />
           </div>
         </SettingsSection>
@@ -437,6 +438,8 @@ function MegaSettings({ state }: { state: SettingsState }) {
               variant="ghost"
               onClick={() => void refetch()}
               disabled={isFetching}
+              title="刷新 MEGAcmd 状态"
+              aria-label="刷新 MEGAcmd 状态"
             >
               <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
             </Button>
@@ -574,8 +577,8 @@ function AccountSettings() {
                 autoComplete="new-password"
               />
             </Field>
-            <div className="sm:col-span-2 flex justify-end">
-              <Button type="submit" disabled={change.isPending}>
+            <div className="flex justify-end sm:col-span-2">
+              <Button type="submit" disabled={change.isPending} className="w-full sm:w-auto">
                 {change.isPending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
@@ -629,6 +632,11 @@ function S3Settings() {
   });
   const [form, setForm] = useState<ConfigFormState>(emptyConfig);
   const [testResult, setTestResult] = useState<S3TestResult | null>(null);
+  const formPanelRef = useRef<HTMLDivElement>(null);
+
+  const focusForm = () => {
+    formPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const reset = () => {
     setForm(emptyConfig);
@@ -654,7 +662,7 @@ function S3Settings() {
       secret_set: config.secret_set,
     });
     setTestResult(null);
-    window.scrollTo({ top: 120, behavior: "smooth" });
+    focusForm();
   };
 
   const toInput = (): S3ConfigInput => ({
@@ -761,7 +769,7 @@ function S3Settings() {
               size="sm"
               onClick={() => {
                 reset();
-                window.scrollTo({ top: 120, behavior: "smooth" });
+                focusForm();
               }}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -786,8 +794,8 @@ function S3Settings() {
                 key={config.id}
                 className="rounded-2xl border border-slate-200 bg-card/60 p-4 transition-colors hover:border-slate-300"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white">
                       <Cloud className="h-4 w-4 text-cyan-700" />
                     </div>
@@ -815,7 +823,7 @@ function S3Settings() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center justify-end gap-1 sm:shrink-0">
                     <Button size="sm" variant="ghost" onClick={() => edit(config)}>
                       <Pencil className="h-3.5 w-3.5" />
                       编辑
@@ -840,12 +848,14 @@ function S3Settings() {
                       title="测试已保存的凭据"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
+                      测试
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
                       className="text-slate-500 hover:text-rose-600"
                       disabled={remove.isPending}
+                      aria-label="删除配置"
                       onClick={() => {
                         if (
                           window.confirm(
@@ -857,6 +867,7 @@ function S3Settings() {
                       }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
+                      删除
                     </Button>
                   </div>
                 </div>
@@ -867,7 +878,7 @@ function S3Settings() {
         </div>
 
         <div className="space-y-4">
-          <div className="panel p-5">
+          <div ref={formPanelRef} className="panel scroll-mt-24 p-4 sm:scroll-mt-6 sm:p-5">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -875,7 +886,13 @@ function S3Settings() {
                 </h2>
               </div>
               {form.id ? (
-                <Button variant="ghost" size="icon" onClick={reset} title="取消编辑">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={reset}
+                  title="取消编辑"
+                  aria-label="取消编辑"
+                >
                   <X className="h-4 w-4" />
                 </Button>
               ) : null}
@@ -905,7 +922,7 @@ function S3Settings() {
                   spellCheck={false}
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="区域">
                   <Input
                     value={form.region}
@@ -966,11 +983,11 @@ function S3Settings() {
                   value={form.metadata_text}
                   onChange={(event) => setForm({ ...form, metadata_text: event.target.value })}
                   placeholder={"owner: ops\nenvironment: production"}
-                  className="min-h-[76px] font-mono text-xs"
+                  className="min-h-[76px] font-mono text-base sm:text-xs"
                   spellCheck={false}
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 <ToggleRow
                   label="路径风格 URL"
                   checked={form.path_style}
@@ -1054,7 +1071,7 @@ function SettingsSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="panel p-5 sm:p-6">
+    <section className="panel p-4 sm:p-6">
       <div className="mb-5 flex items-center gap-3">
         <div className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white">
           <Icon className="h-4 w-4 text-cyan-700" />
@@ -1140,7 +1157,7 @@ function PresetButton({
     <button
       type="button"
       onClick={onClick}
-      className={cn("rounded-full border px-2.5 py-1 text-[10px] font-medium", tones[tone])}
+      className={cn("min-h-8 rounded-full border px-3 py-1.5 text-[11px] font-medium", tones[tone])}
     >
       {label}
     </button>
@@ -1160,10 +1177,10 @@ function StatusLine({
 }) {
   return (
     <div className="flex items-start justify-between gap-3">
-      <span className="text-slate-500">{label}</span>
+      <span className="shrink-0 text-slate-500">{label}</span>
       <span
         className={cn(
-          "inline-flex max-w-[190px] items-center gap-1.5 text-right text-[11px]",
+          "inline-flex min-w-0 max-w-[60%] items-center gap-1.5 text-right text-[11px] sm:max-w-[190px]",
           neutral
             ? "text-slate-600"
             : ok

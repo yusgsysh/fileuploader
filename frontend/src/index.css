@@ -32,6 +32,8 @@
 
   html {
     color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   body {
@@ -42,6 +44,23 @@
       radial-gradient(700px 500px at 50% 110%, rgb(16 185 129 / 0.05), transparent 60%);
     background-attachment: fixed;
     min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  @media (max-width: 639px), (hover: none) {
+    body {
+      /* Fixed backgrounds repaint on every scroll on mobile browsers. */
+      background-attachment: scroll;
+    }
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  label {
+    touch-action: manipulation;
   }
 
   ::selection {
@@ -112,6 +131,13 @@
 }
 
 @layer utilities {
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
   .text-balance {
     text-wrap: balance;
   }

@@ -179,12 +179,12 @@ export function TaskDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/tasks"
-          className="inline-flex items-center gap-1.5 text-xs text-slate-500 transition-colors hover:text-slate-800"
+          className="-ml-1 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-1 text-xs text-slate-500 transition-colors hover:text-slate-800"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           全部任务
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             variant="ghost"
             size="sm"
@@ -228,6 +228,8 @@ export function TaskDetailPage() {
               disabled={actions.busyId === task.id}
               onClick={() => actions.deleteTask(task.id, () => navigate("/tasks"))}
               className="text-slate-500 hover:text-rose-600"
+              title="删除任务"
+              aria-label="删除任务"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
@@ -235,7 +237,7 @@ export function TaskDetailPage() {
         </div>
       </div>
 
-      <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-card/70 p-5 shadow-panel sm:p-6">
+      <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-card/70 p-4 shadow-panel sm:p-6">
         <div className="pointer-events-none absolute -right-10 -top-24 h-64 w-64 rounded-full bg-cyan-50 blur-3xl" />
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-start">
           <FileIcon
@@ -267,7 +269,7 @@ export function TaskDetailPage() {
               {elapsed !== null ? <span>耗时 {formatDuration(elapsed)}</span> : null}
             </div>
           </div>
-          <div className="grid shrink-0 grid-cols-3 gap-2 sm:grid-cols-1">
+          <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:w-auto sm:grid-cols-1">
             <Metric label="下载" value={formatSpeed(task.progress.download_speed_bps)} />
             <Metric label="上传" value={formatSpeed(task.progress.upload_speed_bps)} />
             <Metric
@@ -284,13 +286,13 @@ export function TaskDetailPage() {
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-5">
-          <section className="panel p-5 sm:p-6">
+          <section className="panel p-4 sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Layers3 className="h-4 w-4 text-cyan-700" />
                 传输进度
               </div>
-              <div className="flex items-center gap-3 text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
                 <span>总进度 {percentLabel(task.progress.overall_progress)}</span>
                 <span>
                   分片 {task.progress.parts_completed}
@@ -305,7 +307,7 @@ export function TaskDetailPage() {
           </section>
 
           {task.progress.mega ? (
-            <section className="panel p-5 sm:p-6">
+            <section className="panel p-4 sm:p-6">
               <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <HardDrive className="h-4 w-4 text-violet-700" />
                 MEGA 下载
@@ -342,7 +344,7 @@ export function TaskDetailPage() {
           ) : null}
 
           <section className="panel overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-4 sm:px-5">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Database className="h-4 w-4 text-emerald-700" />
                 分片明细
@@ -353,14 +355,14 @@ export function TaskDetailPage() {
               </Badge>
             </div>
             {parts.length === 0 ? (
-              <div className="px-5 py-10 text-center text-xs text-slate-500">
+              <div className="px-4 py-10 text-center text-xs text-slate-500 sm:px-5">
                 {active
                   ? "S3 确认每个 UploadPart 后，分片会显示在这里。"
                   : "暂无分片信息。"}
               </div>
             ) : (
-              <div className="max-h-[360px] overflow-auto">
-                <table className="w-full text-left text-[11px]">
+              <div className="max-h-[360px] overflow-auto overscroll-contain">
+                <table className="w-full min-w-[520px] text-left text-[11px] sm:min-w-0">
                   <thead className="sticky top-0 bg-card/95 text-[10px] uppercase tracking-wider text-slate-500 backdrop-blur">
                     <tr>
                       <th className="px-5 py-2.5 font-medium">分片</th>
@@ -396,7 +398,7 @@ export function TaskDetailPage() {
           </section>
 
           {task.error ? (
-            <section className="rounded-2xl border border-rose-200 bg-rose-50 p-5">
+            <section className="rounded-2xl border border-rose-200 bg-rose-50 p-4 sm:p-5">
               <div className="flex items-center gap-2 text-sm font-semibold text-rose-700">
                 <FileWarning className="h-4 w-4" />
                 错误日志
@@ -408,14 +410,14 @@ export function TaskDetailPage() {
           ) : null}
 
           <section className="panel overflow-hidden">
-            <div className="border-b border-slate-200 px-5 py-4">
+            <div className="border-b border-slate-200 px-4 py-4 sm:px-5">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <History className="h-4 w-4 text-slate-600" />
                 执行历史
               </div>
             </div>
             {task.history.length === 0 ? (
-              <div className="px-5 py-8 text-center text-xs text-slate-500">
+              <div className="px-4 py-8 text-center text-xs text-slate-500 sm:px-5">
                 任务开始运行后会记录执行历史。
               </div>
             ) : (
@@ -423,7 +425,7 @@ export function TaskDetailPage() {
                 {task.history.map((item) => (
                   <div
                     key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs sm:px-5"
                   >
                     <div className="flex items-center gap-3">
                       <span className="font-mono text-[10px] text-slate-500">
@@ -461,7 +463,7 @@ export function TaskDetailPage() {
 
         <div className="space-y-5">
           {task.status === "completed" && task.s3_key ? (
-            <section className="panel p-5">
+            <section className="panel p-4 sm:p-5">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Download className="h-4 w-4 text-emerald-700" />
                 下载与分享
@@ -475,7 +477,7 @@ export function TaskDetailPage() {
                       setExpiry(Number(event.target.value));
                       setDownloadLink(null);
                     }}
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none focus:border-cyan-300"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-base text-slate-700 outline-none focus:border-cyan-300 sm:h-9 sm:rounded-lg sm:text-xs"
                   >
                     <option value={3600}>1 小时</option>
                     <option value={86400}>24 小时</option>
@@ -544,7 +546,7 @@ export function TaskDetailPage() {
             </section>
           ) : null}
 
-          <section className="panel p-5">
+          <section className="panel p-4 sm:p-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <DownloadCloud className="h-4 w-4 text-cyan-700" />
               来源
@@ -560,10 +562,11 @@ export function TaskDetailPage() {
                   </code>
                   <button
                     onClick={() => void copy(task.url, "URL")}
-                    className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:p-1"
                     title="复制链接"
+                    aria-label="复制链接"
                   >
-                    <Clipboard className="h-3.5 w-3.5" />
+                    <Clipboard className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   </button>
                 </div>
               </div>
@@ -573,7 +576,7 @@ export function TaskDetailPage() {
             </div>
           </section>
 
-          <section className="panel p-5">
+          <section className="panel p-4 sm:p-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Server className="h-4 w-4 text-emerald-700" />
               目标位置
@@ -594,10 +597,11 @@ export function TaskDetailPage() {
                         "S3 URI",
                       )
                     }
-                    className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:p-1"
                     title="复制 S3 URI"
+                    aria-label="复制 S3 URI"
                   >
-                    <Clipboard className="h-3.5 w-3.5" />
+                    <Clipboard className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   </button>
                 </div>
               </div>
@@ -608,7 +612,7 @@ export function TaskDetailPage() {
             </div>
           </section>
 
-          <section className="panel p-5">
+          <section className="panel p-4 sm:p-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Cpu className="h-4 w-4 text-slate-600" />
               任务信息
@@ -643,9 +647,9 @@ export function TaskDetailPage() {
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-right sm:min-w-[112px]">
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-right sm:min-w-[112px] sm:px-3">
       <div className="text-[9px] uppercase tracking-wider text-slate-600">{label}</div>
-      <div className="font-mono text-xs text-slate-800">{value}</div>
+      <div className="truncate font-mono text-[11px] text-slate-800 sm:text-xs">{value}</div>
     </div>
   );
 }

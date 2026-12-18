@@ -66,10 +66,16 @@ export function TasksPage() {
 
   return (
     <div className="space-y-6 animate-fade-up">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">任务列表</h1>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" onClick={() => void refetch()} disabled={isFetching}>
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Button
+            variant="outline"
+            size="md"
+            className="flex-1 sm:flex-none"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+          >
             {isFetching ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
@@ -77,8 +83,8 @@ export function TasksPage() {
             )}
             刷新
           </Button>
-          <Link to="/">
-            <Button size="md">
+          <Link to="/" className="flex-1 sm:flex-none">
+            <Button size="md" className="w-full">
               <ArrowUpFromLine className="h-4 w-4" />
               新建任务
             </Button>
@@ -121,8 +127,8 @@ export function TasksPage() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="no-scrollbar flex w-full max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-1 sm:w-auto sm:flex-wrap sm:gap-1.5">
           {(
             [
               ["all", "全部", counts.all],
@@ -135,7 +141,7 @@ export function TasksPage() {
               key={key}
               onClick={() => setFilter(key)}
               className={cn(
-                "rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                "min-h-9 shrink-0 rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:min-h-0 sm:py-1.5",
                 filter === key
                   ? "bg-white text-slate-900 shadow-sm"
                   : "text-slate-500 hover:text-slate-700",
@@ -152,7 +158,7 @@ export function TasksPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索文件名、ID、存储桶…"
-            className="h-9 pl-9 text-xs"
+            className="h-11 pl-9 text-base sm:h-9 sm:text-xs"
           />
         </div>
       </div>
@@ -226,17 +232,17 @@ function SummaryTile({
     <button
       onClick={onClick}
       className={cn(
-        "flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all",
+        "flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all sm:gap-3 sm:px-4 sm:py-3",
         active
           ? "border-cyan-200 bg-cyan-50"
           : "border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-slate-100",
       )}
     >
-      <div className={cn("grid h-8 w-8 place-items-center rounded-lg bg-slate-50", tones[tone])}>
+      <div className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-50", tones[tone])}>
         <Icon className={cn("h-4 w-4", pulse && "animate-spin")} />
       </div>
-      <div>
-        <div className="font-mono text-lg font-semibold text-slate-900">{value}</div>
+      <div className="min-w-0">
+        <div className="font-mono text-base font-semibold text-slate-900 sm:text-lg">{value}</div>
         <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
       </div>
     </button>

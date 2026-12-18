@@ -31,8 +31,8 @@ export function SpeedChart({ samples }: { samples: SpeedSample[] }) {
 
   return (
     <div className="w-full">
-      <div className="mb-2 flex items-center justify-between text-[11px] text-slate-500">
-        <div className="flex items-center gap-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <div className="flex items-center gap-3 sm:gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-1.5 w-3 rounded-full bg-cyan-500" /> 下载
           </span>
@@ -44,11 +44,11 @@ export function SpeedChart({ samples }: { samples: SpeedSample[] }) {
       </div>
       <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
         {!data.length ? (
-          <div className="grid h-[170px] place-items-center text-xs text-slate-600">
+          <div className="grid h-[140px] place-items-center text-xs text-slate-600 sm:h-[170px]">
             等待传输采样…
           </div>
         ) : (
-          <svg viewBox={`0 0 ${width} ${height}`} className="h-[170px] w-full" preserveAspectRatio="none">
+          <svg viewBox={`0 0 ${width} ${height}`} className="h-[140px] w-full sm:h-[170px]" preserveAspectRatio="none">
             <defs>
               <linearGradient id={`down-${id}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#0891b2" stopOpacity="0.18" />

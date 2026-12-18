@@ -33,7 +33,7 @@ function AuthGate() {
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-6">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-6">
         <Logo />
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin" />

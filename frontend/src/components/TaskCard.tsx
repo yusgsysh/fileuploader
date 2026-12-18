@@ -44,8 +44,8 @@ export function TaskCard({
       <div className="flex items-start gap-3 sm:gap-4">
         <FileIcon name={task.filename} contentType={task.content_type} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <Link
                 to={`/tasks/${task.id}`}
                 className="group/link inline-flex max-w-full items-center gap-1.5 text-[15px] font-medium text-slate-900 transition-colors hover:text-cyan-700"
@@ -56,31 +56,35 @@ export function TaskCard({
               <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500">
                 <SourceBadge source={task.resolved_source} />
                 <span className="font-mono text-slate-500">{shortId(task.id)}</span>
-                <span className="truncate">{hostnameOf(task.url)}</span>
+                <span className="max-w-[160px] truncate" title={hostnameOf(task.url)}>
+                  {hostnameOf(task.url)}
+                </span>
                 {task.total_bytes ? <span>{formatBytes(task.total_bytes)}</span> : null}
                 {task.attempt > 1 ? (
                   <span className="text-amber-700/80">第 {task.attempt} 次尝试</span>
                 ) : null}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <StatusBadge status={task.status} />
             </div>
           </div>
 
-          <div className="mt-4">
+          <div className="mt-3 sm:mt-4">
             <TaskProgress task={task} compact />
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+          <div className="mt-3 flex flex-col gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-2 text-[11px] text-slate-500">
               <span className="truncate font-mono text-slate-500">
                 {task.bucket}/{task.s3_key ?? task.object_key ?? "auto"}
               </span>
-              <span className="hidden text-slate-700 sm:inline">·</span>
+              <span className="shrink-0 text-slate-700 sm:hidden">·</span>
+              <span className="shrink-0 sm:hidden">{timeAgo(task.created_at)}</span>
+              <span className="hidden shrink-0 text-slate-700 sm:inline">·</span>
               <span className="hidden shrink-0 sm:inline">{timeAgo(task.created_at)}</span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center justify-end gap-1">
               {canDownload ? (
                 <Button
                   size="sm"
@@ -88,6 +92,7 @@ export function TaskCard({
                   disabled={busy}
                   onClick={() => onDownload(task.id)}
                   title="生成临时下载链接并下载"
+                  aria-label="下载"
                   className="text-slate-600 hover:text-emerald-700"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -101,6 +106,7 @@ export function TaskCard({
                   disabled={busy}
                   onClick={() => onCancel(task.id)}
                   title="取消任务"
+                  aria-label="取消任务"
                   className="text-slate-600 hover:text-amber-700"
                 >
                   <XCircle className="h-3.5 w-3.5" />
@@ -114,6 +120,7 @@ export function TaskCard({
                   disabled={busy}
                   onClick={() => onRetry(task.id)}
                   title="重试任务"
+                  aria-label="重试任务"
                   className="text-slate-600 hover:text-cyan-700"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -127,6 +134,7 @@ export function TaskCard({
                   disabled={busy}
                   onClick={() => onDelete(task.id)}
                   title="删除记录"
+                  aria-label="删除记录"
                   className="text-slate-500 hover:text-rose-600"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -136,7 +144,7 @@ export function TaskCard({
           </div>
 
           {task.error ? (
-            <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700/90">
+            <div className="mt-3 break-words rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700/90">
               <span className="mr-1.5 font-medium text-rose-600">
                 {task.status === "cancelled" ? "已取消" : "错误"}：
               </span>
