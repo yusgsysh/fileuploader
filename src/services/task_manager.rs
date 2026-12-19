@@ -627,6 +627,8 @@ impl TaskManager {
             selected_bytes: 0,
             requested_files_json,
             torrent_data,
+            seed_uploaded_bytes: 0,
+            seed_started_at: None,
             created_at: timestamp.clone(),
             updated_at: timestamp,
         };
@@ -1178,6 +1180,13 @@ impl TaskManager {
             let Ok(Some(record)) = self.inner.db.get_task(&id).await else {
                 continue;
             };
+            let recover_seeding = record.stage_enum() == TaskStage::Seeding
+                && self
+                    .inner
+                    .torrent
+                    .task_dir(&settings, &id)
+                    .map(|dir| dir.join(TORRENT_COMPLETE_MARKER).is_file())
+                    .unwrap_or(false);
             if let Some(upload_id) = record.s3_upload_id.clone()
                 && let Ok(Some(config)) = self.inner.db.get_s3_config(&record.s3_config_id).await
             {
@@ -1193,21 +1202,38 @@ impl TaskManager {
                     )
                     .await;
             }
-            self.inner
-                .db
-                .reset_task_for_retry(
-                    &id,
-                    record.resolved_source.as_deref(),
-                    &record.s3_config_id,
-                    &record.bucket,
-                    record.object_key.as_deref(),
-                )
-                .await?;
+            if recover_seeding {
+                self.inner
+                    .db
+                    .reset_task_for_seeding_recovery(
+                        &id,
+                        record.resolved_source.as_deref(),
+                        &record.s3_config_id,
+                        &record.bucket,
+                        record.object_key.as_deref(),
+                    )
+                    .await?;
+            } else {
+                self.inner
+                    .db
+                    .reset_task_for_retry(
+                        &id,
+                        record.resolved_source.as_deref(),
+                        &record.s3_config_id,
+                        &record.bucket,
+                        record.object_key.as_deref(),
+                    )
+                    .await?;
+            }
             if let Some(record) = self.inner.db.get_task(&id).await? {
                 self.inner.progress.remove(&id);
                 self.inner.progress.create(record);
                 self.spawn_runner(id.clone());
-                info!(task_id = %id, "torrent task queued for recovery");
+                info!(
+                    task_id = %id,
+                    recover_seeding,
+                    "torrent task queued for recovery"
+                );
             }
         }
         let manager = self.clone();
@@ -1371,9 +1397,10 @@ impl TaskManager {
             .progress
             .get(&id)
             .unwrap_or_else(|| self.inner.progress.create(record.clone()));
-        let initial_stage = match source {
-            ResolvedSource::Http => TaskStage::PreparingUpload,
-            ResolvedSource::Mega | ResolvedSource::Torrent => TaskStage::Downloading,
+        let initial_stage = match (source, record.stage_enum()) {
+            (ResolvedSource::Torrent, TaskStage::Seeding) => TaskStage::Seeding,
+            (ResolvedSource::Http, _) => TaskStage::PreparingUpload,
+            (ResolvedSource::Mega | ResolvedSource::Torrent, _) => TaskStage::Downloading,
         };
         if let Err(err) = self.inner.db.mark_started(&id).await {
             warn!(task_id = %id, error = %err, "failed to mark task started");
@@ -1830,6 +1857,298 @@ impl TaskManager {
         Ok(())
     }
 
+    async fn prepare_seeding_plan(
+        &self,
+        id: &str,
+        torrent_task: &TorrentTaskRecord,
+        total_bytes: i64,
+        settings: &AppSettings,
+    ) -> Option<SeedingPlan> {
+        let target_ratio = settings.torrent_share_ratio.max(0.0);
+        let base_uploaded_bytes = torrent_task.seed_uploaded_bytes.max(0) as u64;
+        let task_timeout = Duration::from_secs(settings.task_timeout_secs.max(60) as u64);
+        let limit = if settings.torrent_seed_timeout_secs > 0 {
+            Duration::from_secs(settings.torrent_seed_timeout_secs as u64)
+        } else {
+            task_timeout
+        };
+        let mut elapsed = Duration::ZERO;
+        if let Some(timestamp) = torrent_task.seed_started_at.as_deref() {
+            elapsed = seed_elapsed_since(timestamp);
+        }
+        if seed_plan_for(
+            target_ratio,
+            base_uploaded_bytes,
+            total_bytes.max(0) as u64,
+            elapsed,
+            limit,
+        )
+        .is_none()
+        {
+            return None;
+        }
+        if torrent_task.seed_started_at.is_none() {
+            let timestamp = crate::db::now();
+            if let Err(error) = self
+                .inner
+                .db
+                .ensure_torrent_seed_started(id, &timestamp)
+                .await
+            {
+                warn!(task_id = %id, error = %error, "failed to persist BitTorrent seeding start");
+            }
+            elapsed = seed_elapsed_since(&timestamp);
+        }
+        seed_plan_for(
+            target_ratio,
+            base_uploaded_bytes,
+            total_bytes.max(0) as u64,
+            elapsed,
+            limit,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_seeding_monitor(
+        &self,
+        task_id: String,
+        handle: TorrentHandle,
+        progress: ProgressHandle,
+        stop: CancellationToken,
+        task_cancel: CancellationToken,
+        plan: SeedingPlan,
+    ) -> tokio::task::JoinHandle<()> {
+        let torrent_service = self.inner.torrent.clone();
+        let db = self.inner.db.clone();
+        tokio::spawn(async move {
+            let seed_started = std::time::Instant::now();
+            let mut ticker = tokio::time::interval(Duration::from_millis(500));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut last_uploaded = plan.base_uploaded_bytes;
+            let mut saved_uploaded = plan.base_uploaded_bytes;
+            let mut ticks = 0u64;
+            loop {
+                if stop.is_cancelled() || task_cancel.is_cancelled() {
+                    break;
+                }
+                let snapshot = handle.snapshot();
+                if snapshot.state == "error" {
+                    break;
+                }
+                let uploaded = plan
+                    .base_uploaded_bytes
+                    .saturating_add(snapshot.uploaded_bytes);
+                last_uploaded = uploaded;
+                let ratio = torrent_ratio(uploaded, snapshot.total_bytes);
+                progress.update_torrent_transfer(
+                    ratio,
+                    uploaded,
+                    plan.target_ratio,
+                    snapshot.peers,
+                    snapshot.seeders,
+                    snapshot.download_speed_bps,
+                    snapshot.upload_speed_bps,
+                );
+                if ticks % 2 == 0 && uploaded != saved_uploaded {
+                    saved_uploaded = uploaded;
+                    let _ = db
+                        .update_torrent_seed_uploaded(
+                            &task_id,
+                            uploaded.min(i64::MAX as u64) as i64,
+                        )
+                        .await;
+                }
+                ticks = ticks.wrapping_add(1);
+                if ratio >= plan.target_ratio {
+                    info!(task_id = %task_id, ratio, "BitTorrent share ratio reached; stopping seeding");
+                    break;
+                }
+                if plan.elapsed + seed_started.elapsed() >= plan.limit {
+                    info!(task_id = %task_id, ratio, "BitTorrent seeding stopped after timeout");
+                    break;
+                }
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = task_cancel.cancelled() => break,
+                    _ = ticker.tick() => {}
+                }
+            }
+            if last_uploaded != saved_uploaded {
+                let _ = db
+                    .update_torrent_seed_uploaded(
+                        &task_id,
+                        last_uploaded.min(i64::MAX as u64) as i64,
+                    )
+                    .await;
+            }
+            let _ = torrent_service.remove(handle.id(), false).await;
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn add_torrent_handle(
+        &self,
+        record: &TaskRecord,
+        settings: &AppSettings,
+        torrent_task: &TorrentTaskRecord,
+        task_dir: &Path,
+        selection: Option<Vec<usize>>,
+        paused: bool,
+        token: &CancellationToken,
+    ) -> Result<TorrentHandle, TaskFailure> {
+        let id = record.id.as_str();
+        let source = match torrent_task.torrent_data.as_deref() {
+            Some(bytes) => TorrentSource::Bytes(bytes),
+            None => TorrentSource::Magnet(&record.url),
+        };
+        let handle = self
+            .inner
+            .torrent
+            .add(settings, source, task_dir, selection, paused, token)
+            .await
+            .map_err(|error| {
+                if error.is_cancelled() || token.is_cancelled() {
+                    TaskFailure::cancelled()
+                } else {
+                    TaskFailure::failed(error.to_string())
+                }
+            })?;
+        let current_paused = self
+            .inner
+            .db
+            .get_torrent_task(id)
+            .await
+            .ok()
+            .flatten()
+            .map(|task| task.paused)
+            .unwrap_or(paused);
+        if current_paused && !handle.is_paused() {
+            let _ = self.inner.torrent.pause(handle.id()).await;
+        } else if !current_paused && handle.is_paused() {
+            let _ = self.inner.torrent.resume(handle.id()).await;
+        }
+        Ok(handle)
+    }
+
+    async fn record_resumed_torrent_handle(
+        &self,
+        id: &str,
+        handle: &TorrentHandle,
+        torrent_task: &TorrentTaskRecord,
+    ) -> Result<(), TaskFailure> {
+        let info_hash = handle.info_hash();
+        let display_name = handle
+            .name()
+            .or_else(|| torrent_task.torrent_name.clone())
+            .unwrap_or_else(|| "BitTorrent download".into());
+        self.inner
+            .db
+            .update_torrent_handle(id, &info_hash, Some(display_name.as_str()), handle.id())
+            .await
+            .map_err(|error| TaskFailure::failed(error.to_string()))?;
+        if torrent_task.torrent_data.is_none()
+            && let Some(bytes) = handle.torrent_bytes()
+        {
+            let _ = self.inner.db.update_torrent_data(id, &bytes).await;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_torrent_transfer(
+        &self,
+        record: &TaskRecord,
+        settings: &AppSettings,
+        progress: &ProgressHandle,
+        token: &CancellationToken,
+        local_files: &[TorrentLocalFile],
+        handle: Option<TorrentHandle>,
+        plan: Option<SeedingPlan>,
+        upload_done: bool,
+    ) -> Result<(), TaskFailure> {
+        let id = record.id.as_str();
+        if upload_done {
+            if let (Some(handle), Some(plan)) = (handle, plan) {
+                progress.set_stage(TaskStage::Seeding);
+                if let Some(mut current) = progress.torrent() {
+                    current.state = "seeding".into();
+                    current.share_ratio_target = plan.target_ratio;
+                    progress.set_torrent(Some(current));
+                }
+                let stop = CancellationToken::new();
+                let monitor = self.spawn_seeding_monitor(
+                    id.to_string(),
+                    handle.clone(),
+                    progress.clone(),
+                    stop,
+                    token.clone(),
+                    plan,
+                );
+                let _ = monitor.await;
+                let _ = self.inner.torrent.remove(handle.id(), false).await;
+            }
+            if token.is_cancelled() {
+                return Err(TaskFailure::cancelled());
+            }
+            return Ok(());
+        }
+
+        progress.set_stage(TaskStage::Uploading);
+        let seeding_stop = CancellationToken::new();
+        let seeding_task = match (handle.clone(), plan) {
+            (Some(handle), Some(plan)) => {
+                if let Some(mut current) = progress.torrent() {
+                    current.state = "uploading + seeding".into();
+                    current.share_ratio_target = plan.target_ratio;
+                    progress.set_torrent(Some(current));
+                }
+                Some(self.spawn_seeding_monitor(
+                    id.to_string(),
+                    handle,
+                    progress.clone(),
+                    seeding_stop.clone(),
+                    token.clone(),
+                    plan,
+                ))
+            }
+            _ => {
+                if let Some(handle) = handle.as_ref() {
+                    let _ = self.inner.torrent.remove(handle.id(), false).await;
+                }
+                None
+            }
+        };
+        let result = self
+            .upload_torrent_files(record, settings, progress, token, local_files)
+            .await;
+        if result.is_ok() {
+            let waiting = seeding_task
+                .as_ref()
+                .is_some_and(|task| !task.is_finished());
+            if waiting {
+                progress.set_stage(TaskStage::Seeding);
+                if let Some(mut current) = progress.torrent() {
+                    current.state = "seeding".into();
+                    progress.set_torrent(Some(current));
+                }
+            }
+            // S3 upload is complete; keep seeding until the share ratio target,
+            // the seeding timeout, or task cancellation ends the monitor.
+            if let Some(task) = seeding_task {
+                let _ = task.await;
+            }
+        } else {
+            seeding_stop.cancel();
+            if let Some(task) = seeding_task {
+                let _ = task.await;
+            }
+        }
+        if let Some(handle) = handle {
+            let _ = self.inner.torrent.remove(handle.id(), false).await;
+        }
+        result
+    }
+
     async fn run_torrent(
         &self,
         record: &TaskRecord,
@@ -1837,9 +2156,8 @@ impl TaskManager {
         progress: &ProgressHandle,
         token: &CancellationToken,
     ) -> Result<(), TaskFailure> {
-        progress.set_stage(TaskStage::Downloading);
         let id = record.id.as_str();
-        let torrent_task = self
+        let mut torrent_task = self
             .inner
             .db
             .get_torrent_task(id)
@@ -1871,15 +2189,102 @@ impl TaskManager {
         if empty_selection || no_selected_files {
             return Err(TaskFailure::failed("Select at least one torrent file"));
         }
-        if !existing_files.is_empty()
-            && marker.is_file()
-            && let Ok(local_files) = collect_torrent_files(&task_dir, &selected_entries).await
-        {
-            let total: i64 = local_files.iter().map(|file| file.size).sum();
-            progress.set_temp(Some(task_dir.to_string_lossy().to_string()), true, total);
-            progress.set_downloaded(total.max(0) as u64);
+
+        let completed_local = if !existing_files.is_empty() && marker.is_file() {
+            collect_torrent_files(&task_dir, &selected_entries)
+                .await
+                .ok()
+        } else {
+            None
+        };
+        if let Some(local_files) = completed_local {
+            let total_selected = local_files
+                .iter()
+                .fold(0i64, |sum, file| sum.saturating_add(file.size.max(0)));
+            let upload_done = record.stage_enum() == TaskStage::Seeding;
+            let base_uploaded = torrent_task.seed_uploaded_bytes.max(0) as u64;
+            let target_ratio = settings.torrent_share_ratio.max(0.0);
+            let display_name = torrent_task
+                .torrent_name
+                .clone()
+                .or_else(|| record.filename.clone())
+                .unwrap_or_else(|| "BitTorrent download".into());
+            progress.set_temp(
+                Some(task_dir.to_string_lossy().to_string()),
+                true,
+                total_selected,
+            );
+            progress.set_downloaded(total_selected.max(0) as u64);
+            progress.set_total(Some(total_selected));
+            let _ = self
+                .inner
+                .db
+                .update_torrent_selected_bytes(id, total_selected)
+                .await;
+            progress.set_source(
+                ResolvedSource::Torrent,
+                Some(display_name),
+                None,
+                Some(total_selected),
+                None,
+            );
+            progress.set_torrent(Some(TorrentProgress {
+                info_hash: torrent_task.info_hash.clone(),
+                state: if upload_done {
+                    "seeding".into()
+                } else {
+                    "uploading + seeding".into()
+                },
+                downloaded_bytes: total_selected.max(0) as u64,
+                uploaded_bytes: base_uploaded,
+                total_bytes: total_selected.max(0) as u64,
+                selected_bytes: total_selected,
+                total_files: existing_files.len(),
+                selected_files: selected_entries.len(),
+                metadata_resolved: true,
+                paused: torrent_task.paused,
+                share_ratio: torrent_ratio(base_uploaded, total_selected.max(0) as u64),
+                share_ratio_target: target_ratio,
+                ..Default::default()
+            }));
+            let plan = self
+                .prepare_seeding_plan(id, &torrent_task, total_selected, settings)
+                .await;
+            let handle = if plan.is_some() {
+                let selection = Some(
+                    selected_entries
+                        .iter()
+                        .map(|file| file.file_index.max(0) as usize)
+                        .collect::<Vec<_>>(),
+                );
+                let handle = self
+                    .add_torrent_handle(
+                        record,
+                        settings,
+                        &torrent_task,
+                        &task_dir,
+                        selection,
+                        torrent_task.paused,
+                        token,
+                    )
+                    .await?;
+                self.record_resumed_torrent_handle(id, &handle, &torrent_task)
+                    .await?;
+                Some(handle)
+            } else {
+                None
+            };
             let result = self
-                .upload_torrent_files(record, settings, progress, token, &local_files)
+                .finish_torrent_transfer(
+                    record,
+                    settings,
+                    progress,
+                    token,
+                    &local_files,
+                    handle,
+                    plan,
+                    upload_done,
+                )
                 .await;
             if result
                 .as_ref()
@@ -1892,8 +2297,14 @@ impl TaskManager {
             return result;
         }
 
+        progress.set_stage(TaskStage::Downloading);
         create_private_dir(&task_dir).map_err(|error| TaskFailure::failed(error.to_string()))?;
         progress.set_temp(Some(task_dir.to_string_lossy().to_string()), false, 0);
+        if let Err(error) = self.inner.db.reset_torrent_seeding_state(id).await {
+            warn!(task_id = %id, error = %error, "failed to reset BitTorrent seeding state");
+        }
+        torrent_task.seed_uploaded_bytes = 0;
+        torrent_task.seed_started_at = None;
         let selection = if existing_files.is_empty() {
             torrent_task.requested_files()
         } else {
@@ -1907,31 +2318,18 @@ impl TaskManager {
         if selection.as_ref().is_some_and(|files| files.is_empty()) {
             return Err(TaskFailure::failed("Select at least one torrent file"));
         }
-        let paused = self
-            .inner
-            .db
-            .get_torrent_task(id)
-            .await
-            .ok()
-            .flatten()
-            .map(|task| task.paused)
-            .unwrap_or(torrent_task.paused);
-        let source = match torrent_task.torrent_data.as_deref() {
-            Some(bytes) => TorrentSource::Bytes(bytes),
-            None => TorrentSource::Magnet(&record.url),
-        };
+        let paused = torrent_task.paused;
         let handle = self
-            .inner
-            .torrent
-            .add(settings, source, &task_dir, selection, paused, token)
-            .await
-            .map_err(|error| {
-                if error.is_cancelled() || token.is_cancelled() {
-                    TaskFailure::cancelled()
-                } else {
-                    TaskFailure::failed(error.to_string())
-                }
-            })?;
+            .add_torrent_handle(
+                record,
+                settings,
+                &torrent_task,
+                &task_dir,
+                selection,
+                paused,
+                token,
+            )
+            .await?;
         let current_paused = self
             .inner
             .db
@@ -1941,11 +2339,6 @@ impl TaskManager {
             .flatten()
             .map(|task| task.paused)
             .unwrap_or(paused);
-        if current_paused && !handle.is_paused() {
-            let _ = self.inner.torrent.pause(handle.id()).await;
-        } else if !current_paused && handle.is_paused() {
-            let _ = self.inner.torrent.resume(handle.id()).await;
-        }
 
         let metadata_files = handle
             .files()
@@ -2018,6 +2411,11 @@ impl TaskManager {
             )
             .await
             .map_err(|error| TaskFailure::failed(error.to_string()))?;
+        if torrent_task.torrent_data.is_none()
+            && let Some(bytes) = handle.torrent_bytes()
+        {
+            let _ = self.inner.db.update_torrent_data(id, &bytes).await;
+        }
         progress.set_source(
             ResolvedSource::Torrent,
             Some(display_name),
@@ -2142,96 +2540,21 @@ impl TaskManager {
         );
         progress.set_downloaded(total_selected.max(0) as u64);
         progress.set_total(Some(total_selected));
-        progress.set_stage(TaskStage::Uploading);
-
-        let target_ratio = settings.torrent_share_ratio.max(0.0);
-        let seeding_stop = CancellationToken::new();
-        let mut seeding_task = if target_ratio > 0.0 {
-            if let Some(mut current) = progress.torrent() {
-                current.state = "uploading + seeding".into();
-                current.share_ratio_target = target_ratio;
-                progress.set_torrent(Some(current));
-            }
-            let torrent_service = self.inner.torrent.clone();
-            let monitor_handle = handle.clone();
-            let monitor_progress = progress.clone();
-            let stop = seeding_stop.clone();
-            let task_cancel = token.clone();
-            let task_id = id.to_string();
-            let seed_limit = if settings.torrent_seed_timeout_secs > 0 {
-                Duration::from_secs(settings.torrent_seed_timeout_secs as u64)
-            } else {
-                timeout
-            };
-            Some(tokio::spawn(async move {
-                let seed_started = std::time::Instant::now();
-                let mut ticker = tokio::time::interval(Duration::from_millis(500));
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                loop {
-                    if stop.is_cancelled() || task_cancel.is_cancelled() {
-                        break;
-                    }
-                    let snapshot = monitor_handle.snapshot();
-                    if snapshot.state == "error" {
-                        break;
-                    }
-                    let ratio = torrent_ratio(snapshot.uploaded_bytes, snapshot.total_bytes);
-                    monitor_progress.update_torrent_transfer(
-                        ratio,
-                        snapshot.uploaded_bytes,
-                        target_ratio,
-                        snapshot.peers,
-                        snapshot.seeders,
-                        snapshot.download_speed_bps,
-                        snapshot.upload_speed_bps,
-                    );
-                    if ratio >= target_ratio {
-                        info!(task_id = %task_id, ratio, "BitTorrent share ratio reached; stopping seeding");
-                        break;
-                    }
-                    if seed_started.elapsed() >= seed_limit {
-                        info!(task_id = %task_id, ratio, "BitTorrent seeding stopped after timeout");
-                        break;
-                    }
-                    tokio::select! {
-                        _ = stop.cancelled() => break,
-                        _ = task_cancel.cancelled() => break,
-                        _ = ticker.tick() => {}
-                    }
-                }
-                let _ = torrent_service.remove(monitor_handle.id(), false).await;
-            }))
-        } else {
-            let _ = self.inner.torrent.remove(handle.id(), false).await;
-            None
-        };
-
-        let result = self
-            .upload_torrent_files(record, settings, progress, token, &local_files)
+        let plan = self
+            .prepare_seeding_plan(id, &torrent_task, total_selected, settings)
             .await;
-        if result.is_ok() {
-            let waiting = seeding_task
-                .as_ref()
-                .is_some_and(|task| !task.is_finished());
-            if waiting {
-                progress.set_stage(TaskStage::Seeding);
-                if let Some(mut current) = progress.torrent() {
-                    current.state = "seeding".into();
-                    progress.set_torrent(Some(current));
-                }
-            }
-            // S3 upload is complete; keep seeding until the share ratio target,
-            // the seeding timeout, or task cancellation ends the monitor.
-            if let Some(task) = seeding_task.take() {
-                let _ = task.await;
-            }
-        } else {
-            seeding_stop.cancel();
-            if let Some(task) = seeding_task.take() {
-                let _ = task.await;
-            }
-        }
-        let _ = self.inner.torrent.remove(handle.id(), false).await;
+        let result = self
+            .finish_torrent_transfer(
+                record,
+                settings,
+                progress,
+                token,
+                &local_files,
+                Some(handle),
+                plan,
+                false,
+            )
+            .await;
         if token.is_cancelled() {
             let _ = torrent::cleanup_task_dir(&task_dir).await;
             return Err(TaskFailure::cancelled());
@@ -2639,12 +2962,53 @@ struct TorrentLocalFile {
     content_type: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SeedingPlan {
+    target_ratio: f64,
+    base_uploaded_bytes: u64,
+    elapsed: Duration,
+    limit: Duration,
+}
+
 fn torrent_ratio(uploaded: u64, downloaded: u64) -> f64 {
     if downloaded == 0 {
         0.0
     } else {
         uploaded as f64 / downloaded as f64
     }
+}
+
+fn seed_plan_for(
+    target_ratio: f64,
+    base_uploaded_bytes: u64,
+    total_bytes: u64,
+    elapsed: Duration,
+    limit: Duration,
+) -> Option<SeedingPlan> {
+    if target_ratio <= 0.0
+        || elapsed >= limit
+        || torrent_ratio(base_uploaded_bytes, total_bytes) >= target_ratio
+    {
+        return None;
+    }
+    Some(SeedingPlan {
+        target_ratio,
+        base_uploaded_bytes,
+        elapsed,
+        limit,
+    })
+}
+
+fn seed_elapsed_since(timestamp: &str) -> Duration {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .and_then(|started| {
+            chrono::Utc::now()
+                .signed_duration_since(started.with_timezone(&chrono::Utc))
+                .to_std()
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 fn torrent_safe_relative(raw: &str) -> Result<PathBuf, String> {
@@ -2879,6 +3243,36 @@ mod tests {
         assert!((torrent_ratio(100, 200) - 0.5).abs() < 1e-9);
         assert!((torrent_ratio(300, 200) - 1.5).abs() < 1e-9);
         assert!(torrent_ratio(1, 0).is_finite());
+    }
+
+    #[test]
+    fn seeding_plan_skips_completed_expired_or_disabled_seeding() {
+        let limit = Duration::from_secs(60);
+        assert!(
+            seed_plan_for(0.0, 0, 200, Duration::ZERO, limit).is_none(),
+            "share ratio target 0 disables seeding"
+        );
+        assert!(
+            seed_plan_for(1.0, 200, 200, Duration::ZERO, limit).is_none(),
+            "reached share ratio needs no further seeding"
+        );
+        assert!(
+            seed_plan_for(1.0, 0, 200, limit, limit).is_none(),
+            "expired seeding timeout must not resume"
+        );
+        let plan = seed_plan_for(1.0, 50, 200, Duration::from_secs(10), limit).unwrap();
+        assert_eq!(plan.base_uploaded_bytes, 50);
+        assert_eq!(plan.elapsed, Duration::from_secs(10));
+        assert_eq!(plan.limit, limit);
+        assert!((plan.target_ratio - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn seeding_elapsed_since_parses_timestamps() {
+        let now = chrono::Utc::now();
+        let timestamp = now.to_rfc3339();
+        assert!(seed_elapsed_since(&timestamp) < Duration::from_secs(1));
+        assert_eq!(seed_elapsed_since("not-a-timestamp"), Duration::ZERO);
     }
 
     #[test]

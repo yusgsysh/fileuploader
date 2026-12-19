@@ -174,6 +174,8 @@ struct TorrentTaskRow {
     selected_bytes: i64,
     requested_files_json: Option<String>,
     torrent_data: Option<Vec<u8>>,
+    seed_uploaded_bytes: i64,
+    seed_started_at: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -191,6 +193,8 @@ impl From<TorrentTaskRow> for TorrentTaskRecord {
             selected_bytes: row.selected_bytes,
             requested_files_json: row.requested_files_json,
             torrent_data: row.torrent_data,
+            seed_uploaded_bytes: row.seed_uploaded_bytes,
+            seed_started_at: row.seed_started_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -379,6 +383,8 @@ impl Store {
                 selected_bytes INTEGER NOT NULL DEFAULT 0,
                 requested_files_json TEXT,
                 torrent_data BLOB,
+                seed_uploaded_bytes INTEGER NOT NULL DEFAULT 0,
+                seed_started_at TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -420,6 +426,28 @@ impl Store {
         .await?;
         if has_torrent_data == 0 {
             sqlx::query("ALTER TABLE torrent_tasks ADD COLUMN torrent_data BLOB")
+                .execute(&self.pool)
+                .await?;
+        }
+        let has_seed_uploaded_bytes: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('torrent_tasks') WHERE name = 'seed_uploaded_bytes'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if has_seed_uploaded_bytes == 0 {
+            sqlx::query(
+                "ALTER TABLE torrent_tasks ADD COLUMN seed_uploaded_bytes INTEGER NOT NULL DEFAULT 0",
+            )
+            .execute(&self.pool)
+            .await?;
+        }
+        let has_seed_started_at: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('torrent_tasks') WHERE name = 'seed_started_at'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if has_seed_started_at == 0 {
+            sqlx::query("ALTER TABLE torrent_tasks ADD COLUMN seed_started_at TEXT")
                 .execute(&self.pool)
                 .await?;
         }
@@ -941,6 +969,36 @@ impl Store {
         Ok(())
     }
 
+    /// Reset an interrupted torrent whose download and S3 upload already
+    /// finished so it resumes seeding without uploading the files again.
+    pub async fn reset_task_for_seeding_recovery(
+        &self,
+        id: &str,
+        resolved_source: Option<&str>,
+        s3_config_id: &str,
+        bucket: &str,
+        object_key: Option<&str>,
+    ) -> Result<()> {
+        let now = now();
+        sqlx::query(
+            r#"UPDATE tasks SET
+                status = 'pending', stage = 'seeding', error = NULL, s3_upload_id = NULL,
+                resolved_source = COALESCE(?, resolved_source), s3_config_id = ?, bucket = ?,
+                object_key = ?, range_supported = NULL, attempt = attempt + 1,
+                updated_at = ?, started_at = NULL, finished_at = NULL
+               WHERE id = ?"#,
+        )
+        .bind(resolved_source)
+        .bind(s3_config_id)
+        .bind(bucket)
+        .bind(object_key)
+        .bind(&now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn delete_task(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM tasks WHERE id = ?")
             .bind(id)
@@ -1056,8 +1114,8 @@ impl Store {
             r#"INSERT INTO torrent_tasks
                (task_id, info_hash, torrent_name, torrent_id, paused, metadata_resolved,
                 total_bytes, selected_bytes, requested_files_json, torrent_data,
-                created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                seed_uploaded_bytes, seed_started_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         )
         .bind(&task.task_id)
         .bind(&task.info_hash)
@@ -1069,6 +1127,8 @@ impl Store {
         .bind(task.selected_bytes)
         .bind(&task.requested_files_json)
         .bind(&task.torrent_data)
+        .bind(task.seed_uploaded_bytes)
+        .bind(&task.seed_started_at)
         .bind(&task.created_at)
         .bind(&task.updated_at)
         .execute(&self.pool)
@@ -1080,7 +1140,7 @@ impl Store {
         let row = sqlx::query_as::<_, TorrentTaskRow>(
             "SELECT task_id, info_hash, torrent_name, torrent_id, paused, metadata_resolved,
                     total_bytes, selected_bytes, requested_files_json, torrent_data,
-                    created_at, updated_at
+                    seed_uploaded_bytes, seed_started_at, created_at, updated_at
              FROM torrent_tasks WHERE task_id = ?",
         )
         .bind(task_id)
@@ -1120,6 +1180,81 @@ impl Store {
         .bind(torrent_id)
         .bind(total_bytes)
         .bind(selected_bytes)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn update_torrent_handle(
+        &self,
+        task_id: &str,
+        info_hash: &str,
+        torrent_name: Option<&str>,
+        torrent_id: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET info_hash = ?, torrent_name = COALESCE(?, torrent_name),
+             torrent_id = ?, updated_at = ? WHERE task_id = ?",
+        )
+        .bind(info_hash)
+        .bind(torrent_name)
+        .bind(torrent_id)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn update_torrent_data(&self, task_id: &str, data: &[u8]) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET torrent_data = COALESCE(torrent_data, ?), updated_at = ?
+             WHERE task_id = ?",
+        )
+        .bind(data)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn ensure_torrent_seed_started(&self, task_id: &str, timestamp: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET seed_started_at = COALESCE(seed_started_at, ?),
+             updated_at = ? WHERE task_id = ?",
+        )
+        .bind(timestamp)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn update_torrent_seed_uploaded(
+        &self,
+        task_id: &str,
+        uploaded_bytes: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET seed_uploaded_bytes = ?, updated_at = ? WHERE task_id = ?",
+        )
+        .bind(uploaded_bytes.max(0))
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn reset_torrent_seeding_state(&self, task_id: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET seed_uploaded_bytes = 0, seed_started_at = NULL,
+             updated_at = ? WHERE task_id = ?",
+        )
         .bind(now())
         .bind(task_id)
         .execute(&self.pool)

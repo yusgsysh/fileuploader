@@ -179,6 +179,8 @@ async fn torrent_tasks_files_and_selection_persist_and_can_be_recovered() {
         selected_bytes: 0,
         requested_files_json: Some("[1]".into()),
         torrent_data: Some(b"torrent-bytes".to_vec()),
+        seed_uploaded_bytes: 0,
+        seed_started_at: None,
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
     };
@@ -258,4 +260,75 @@ async fn torrent_tasks_files_and_selection_persist_and_can_be_recovered() {
     let listed = reopened.list_torrent_tasks(10).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, id);
+}
+
+#[tokio::test]
+async fn torrent_seeding_recovery_keeps_upload_state_and_seed_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("torrent-seeding-recovery.sqlite");
+    let url = format!("sqlite://{}?mode=rwc", db_path.display());
+    let store = Store::connect(&url).await.unwrap();
+    let id = "22222222-2222-4222-8222-222222222222";
+    let mut task = sample_task(id, "running");
+    task.stage = "seeding".into();
+    task.uploaded_bytes = 200;
+    task.s3_key = Some("downloads/sample.bin".into());
+    store.insert_task(&task).await.unwrap();
+    let torrent = TorrentTaskRecord {
+        task_id: id.into(),
+        info_hash: Some("cab507494d02ebb1178b38f2e9d7be299c86b862".into()),
+        torrent_name: Some("sample".into()),
+        torrent_id: Some(7),
+        paused: false,
+        metadata_resolved: true,
+        total_bytes: 200,
+        selected_bytes: 200,
+        requested_files_json: None,
+        torrent_data: Some(b"torrent-bytes".to_vec()),
+        seed_uploaded_bytes: 0,
+        seed_started_at: None,
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+        updated_at: "2026-01-01T00:00:00.000Z".into(),
+    };
+    store.insert_torrent_task(&torrent).await.unwrap();
+    store
+        .ensure_torrent_seed_started(id, "2026-01-01T00:00:00.000Z")
+        .await
+        .unwrap();
+    store.update_torrent_seed_uploaded(id, 75).await.unwrap();
+
+    // Simulate a restart while the task is seeding below its share ratio target.
+    assert_eq!(store.mark_interrupted_tasks().await.unwrap(), 1);
+    let interrupted = store.get_task(id).await.unwrap().unwrap();
+    store
+        .reset_task_for_seeding_recovery(
+            id,
+            interrupted.resolved_source.as_deref(),
+            &interrupted.s3_config_id,
+            &interrupted.bucket,
+            interrupted.object_key.as_deref(),
+        )
+        .await
+        .unwrap();
+    store.pool.close().await;
+    drop(store);
+
+    let reopened = Store::connect(&url).await.unwrap();
+    let task = reopened.get_task(id).await.unwrap().unwrap();
+    assert_eq!(task.status, "pending");
+    assert_eq!(task.stage, "seeding");
+    assert_eq!(task.attempt, 2);
+    assert_eq!(task.uploaded_bytes, 200);
+    assert_eq!(task.s3_key.as_deref(), Some("downloads/sample.bin"));
+    let torrent = reopened.get_torrent_task(id).await.unwrap().unwrap();
+    assert_eq!(torrent.seed_uploaded_bytes, 75);
+    assert_eq!(
+        torrent.seed_started_at.as_deref(),
+        Some("2026-01-01T00:00:00.000Z")
+    );
+
+    reopened.reset_torrent_seeding_state(id).await.unwrap();
+    let reset = reopened.get_torrent_task(id).await.unwrap().unwrap();
+    assert_eq!(reset.seed_uploaded_bytes, 0);
+    assert!(reset.seed_started_at.is_none());
 }

@@ -100,6 +100,12 @@ impl TorrentHandle {
         self.inner.is_paused()
     }
 
+    pub fn torrent_bytes(&self) -> Option<Vec<u8>> {
+        self.inner
+            .with_metadata(|metadata| metadata.torrent_bytes.to_vec())
+            .ok()
+    }
+
     pub fn files(&self) -> Result<Vec<TorrentFileMeta>, TorrentError> {
         self.inner
             .with_metadata(|metadata| {

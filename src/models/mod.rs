@@ -739,6 +739,8 @@ pub struct TorrentTaskRecord {
     pub selected_bytes: i64,
     pub requested_files_json: Option<String>,
     pub torrent_data: Option<Vec<u8>>,
+    pub seed_uploaded_bytes: i64,
+    pub seed_started_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
