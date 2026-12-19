@@ -142,27 +142,27 @@ export function hostnameOf(url: string): string {
   }
 }
 
-export function detectSource(url: string): "mega" | "http" | "torrent" | null {
+export type DetectedSource = "mega" | "http" | "torrent";
+
+const MEGA_HOSTS = new Set([
+  "mega.nz",
+  "www.mega.nz",
+  "mega.co.nz",
+  "www.mega.co.nz",
+  "mega.io",
+  "www.mega.io",
+]);
+
+export function detectSource(raw: string): DetectedSource | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1]?.toLowerCase();
+  if (scheme === "magnet") return "torrent";
+  if (scheme !== "http" && scheme !== "https") return null;
   try {
-    if (url.trim().toLowerCase().startsWith("magnet:")) {
-      return "torrent";
-    }
-    const parsed = new URL(url);
-    if (
-      [
-        "mega.nz",
-        "www.mega.nz",
-        "mega.co.nz",
-        "www.mega.co.nz",
-        "mega.io",
-        "www.mega.io",
-      ].includes(parsed.hostname.toLowerCase())
-    ) {
-      return "mega";
-    }
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return "http";
-    }
+    const parsed = new URL(value);
+    if (MEGA_HOSTS.has(parsed.hostname.toLowerCase())) return "mega";
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return "http";
   } catch {
     return null;
   }

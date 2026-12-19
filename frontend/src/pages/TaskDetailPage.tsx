@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Check,
@@ -11,20 +11,24 @@ import {
   Database,
   Download,
   DownloadCloud,
+  FileText,
   FileWarning,
   HardDrive,
   History,
-  Magnet,
   Layers3,
   Loader2,
+  Magnet,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
+  Save,
   Server,
   Trash2,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, queryKeys } from "@/lib/api";
+import { api, ApiError, queryKeys } from "@/lib/api";
 import { useTaskActions } from "@/hooks/useTaskActions";
 import type { DownloadLink, DownloadMode } from "@/types";
 import { FileIcon } from "@/components/FileIcon";
@@ -54,7 +58,9 @@ export function TaskDetailPage() {
   const [expiry, setExpiry] = useState(3600);
   const [downloadLink, setDownloadLink] = useState<DownloadLink | null>(null);
   const [linkBusy, setLinkBusy] = useState<DownloadMode | null>(null);
+  const [fileDraft, setFileDraft] = useState<number[]>([]);
   const signature = useRef("");
+  const queryClient = useQueryClient();
 
   const { data: task, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: queryKeys.task(id),
@@ -63,34 +69,110 @@ export function TaskDetailPage() {
     refetchInterval: 5000,
   });
 
+  const isTorrentTask = Boolean(
+    task &&
+      (task.source_type === "torrent" ||
+        task.resolved_source === "torrent" ||
+        task.progress.torrent),
+  );
+
+  const { data: torrentDetail } = useQuery({
+    queryKey: queryKeys.torrent(id),
+    queryFn: () => api.getTorrent(id),
+    enabled: Boolean(id) && isTorrentTask,
+    refetchInterval: 5000,
+    retry: false,
+  });
+  const torrentFiles = torrentDetail?.files ?? [];
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.task(id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.torrents });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.torrent(id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.system });
+  };
+
+  const pauseTorrent = useMutation({
+    mutationFn: () => api.pauseTorrent(id),
+    onSuccess: () => {
+      invalidate();
+      toast.info("已暂停磁力任务");
+    },
+    onError: (error) =>
+      toast.error("暂停失败", {
+        description: error instanceof ApiError ? error.message : "请求失败，请稍后再试",
+      }),
+  });
+
+  const resumeTorrent = useMutation({
+    mutationFn: () => api.resumeTorrent(id),
+    onSuccess: () => {
+      invalidate();
+      toast.success("已恢复磁力任务");
+    },
+    onError: (error) =>
+      toast.error("恢复失败", {
+        description: error instanceof ApiError ? error.message : "请求失败，请稍后再试",
+      }),
+  });
+
+  const updateFiles = useMutation({
+    mutationFn: () => api.updateTorrentFiles(id, fileDraft),
+    onSuccess: () => {
+      invalidate();
+      toast.success("文件选择已更新");
+    },
+    onError: (error) =>
+      toast.error("更新文件选择失败", {
+        description: error instanceof ApiError ? error.message : "请求失败，请稍后再试",
+      }),
+  });
+
   useEffect(() => {
     setSamples([]);
     setDownloadLink(null);
+    setFileDraft([]);
     signature.current = "";
   }, [id]);
 
   useEffect(() => {
+    if (!torrentDetail) return;
+    setFileDraft(
+      torrentDetail.files.filter((file) => file.selected).map((file) => file.index),
+    );
+  }, [id, torrentDetail?.metadata_resolved, torrentDetail?.files.length]);
+
+  useEffect(() => {
     if (!task) return;
+    const torrent = task.progress.torrent;
+    const sample = torrent
+      ? {
+          at: Date.now(),
+          download: torrent.download_speed_bps,
+          upload:
+            task.stage === "uploading" || task.stage === "finalizing"
+              ? task.progress.upload_speed_bps
+              : 0,
+          seed: torrent.upload_speed_bps,
+        }
+      : {
+          at: Date.now(),
+          download: task.progress.download_speed_bps,
+          upload: task.progress.upload_speed_bps,
+        };
     const nextSignature = [
       task.updated_at,
       task.downloaded_bytes,
       task.uploaded_bytes,
-      Math.round(task.progress.download_speed_bps),
-      Math.round(task.progress.upload_speed_bps),
+      Math.round(sample.download),
+      Math.round(sample.upload),
+      Math.round(sample.seed ?? 0),
       task.status,
     ].join(":");
     if (nextSignature === signature.current) return;
     signature.current = nextSignature;
-    setSamples((current) =>
-      [
-        ...current,
-        {
-          at: Date.now(),
-          download: task.progress.download_speed_bps,
-          upload: task.progress.upload_speed_bps,
-        },
-      ].slice(-120),
-    );
+    setSamples((current) => [...current, sample].slice(-120));
   }, [task]);
 
   const elapsed = useMemo(() => {
@@ -132,6 +214,30 @@ export function TaskDetailPage() {
   const active = task.status === "running" || task.status === "pending";
   const canRetry = task.status === "failed" || task.status === "cancelled";
   const parts = task.progress.parts.slice(-200).reverse();
+  const torrent = task.progress.torrent;
+  const torrentPaused = torrent?.paused ?? torrentDetail?.paused ?? false;
+  const canPauseTorrent =
+    active &&
+    isTorrentTask &&
+    task.stage !== "uploading" &&
+    task.stage !== "finalizing";
+  const metadataResolved = torrentDetail?.metadata_resolved ?? torrent?.metadata_resolved ?? false;
+  const editableFiles =
+    torrentDetail !== undefined &&
+    torrentDetail.status !== "completed" &&
+    torrentDetail.stage !== "uploading" &&
+    torrentDetail.stage !== "finalizing" &&
+    torrentFiles.length > 0;
+  const selectedFileSize = torrentFiles
+    .filter((file) => fileDraft.includes(file.index))
+    .reduce((sum, file) => sum + file.size, 0);
+  const toggleFile = (index: number) => {
+    setFileDraft((current) =>
+      current.includes(index)
+        ? current.filter((value) => value !== index)
+        : [...current, index].sort((a, b) => a - b),
+    );
+  };
   const copy = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -200,6 +306,36 @@ export function TaskDetailPage() {
             )}
             刷新
           </Button>
+          {canPauseTorrent && torrentPaused ? (
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={pauseTorrent.isPending || resumeTorrent.isPending}
+              onClick={() => resumeTorrent.mutate()}
+            >
+              {resumeTorrent.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              恢复
+            </Button>
+          ) : null}
+          {canPauseTorrent && !torrentPaused ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pauseTorrent.isPending || resumeTorrent.isPending}
+              onClick={() => pauseTorrent.mutate()}
+            >
+              {pauseTorrent.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Pause className="h-3.5 w-3.5" />
+              )}
+              暂停
+            </Button>
+          ) : null}
           {active ? (
             <Button
               size="sm"
@@ -251,6 +387,7 @@ export function TaskDetailPage() {
               <StatusBadge status={task.status} />
               <SourceBadge source={task.resolved_source} />
               <Badge>{stageLabel[task.stage]}</Badge>
+              {torrentPaused ? <Badge tone="amber">已暂停</Badge> : null}
               {task.range_supported ? <Badge tone="green">支持断点续传</Badge> : null}
               {task.attempt > 1 ? <Badge tone="amber">第 {task.attempt} 次尝试</Badge> : null}
             </div>
@@ -271,16 +408,35 @@ export function TaskDetailPage() {
             </div>
           </div>
           <div className="grid w-full shrink-0 grid-cols-3 gap-2 sm:w-auto sm:grid-cols-1">
-            <Metric label="下载" value={formatSpeed(task.progress.download_speed_bps)} />
-            <Metric label="上传" value={formatSpeed(task.progress.upload_speed_bps)} />
-            <Metric
-              label="剩余"
-              value={
-                task.progress.eta_secs !== null && task.progress.eta_secs !== undefined
-                  ? formatDuration(task.progress.eta_secs)
-                  : "—"
-              }
-            />
+            {isTorrentTask ? (
+              <>
+                <Metric
+                  label="BT 下载"
+                  value={formatSpeed(torrent?.download_speed_bps ?? task.progress.download_speed_bps)}
+                />
+                <Metric
+                  label="做种上传"
+                  value={formatSpeed(torrent?.upload_speed_bps ?? 0)}
+                />
+                <Metric
+                  label="S3 上传"
+                  value={percentLabel(task.progress.upload_progress)}
+                />
+              </>
+            ) : (
+              <>
+                <Metric label="下载" value={formatSpeed(task.progress.download_speed_bps)} />
+                <Metric label="上传" value={formatSpeed(task.progress.upload_speed_bps)} />
+                <Metric
+                  label="剩余"
+                  value={
+                    task.progress.eta_secs !== null && task.progress.eta_secs !== undefined
+                      ? formatDuration(task.progress.eta_secs)
+                      : "—"
+                  }
+                />
+              </>
+            )}
           </div>
         </div>
       </section>
@@ -294,56 +450,184 @@ export function TaskDetailPage() {
                 传输进度
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                <span>总进度 {percentLabel(task.progress.overall_progress)}</span>
-                <span>
-                  分片 {task.progress.parts_completed}
-                  {task.progress.parts_total ? ` / ${task.progress.parts_total}` : ""}
-                </span>
+                {isTorrentTask && torrent ? (
+                  <>
+                    <span>
+                      共享率 {torrent.share_ratio.toFixed(2)}
+                      {torrent.share_ratio_target > 0
+                        ? ` / ${torrent.share_ratio_target.toFixed(2)}`
+                        : ""}
+                    </span>
+                    <span>
+                      S3 分片 {task.progress.parts_completed}
+                      {task.progress.parts_total ? ` / ${task.progress.parts_total}` : ""}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>总进度 {percentLabel(task.progress.overall_progress)}</span>
+                    <span>
+                      分片 {task.progress.parts_completed}
+                      {task.progress.parts_total ? ` / ${task.progress.parts_total}` : ""}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
             <TaskProgress task={task} />
             <div className="mt-5">
-              <SpeedChart samples={samples} />
+              <SpeedChart samples={samples} torrent={isTorrentTask} />
             </div>
           </section>
 
-          {task.progress.torrent ? (
+          {torrent ? (
             <section className="panel p-4 sm:p-6">
               <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Magnet className="h-4 w-4 text-amber-700" />
-                BitTorrent 下载
+                BitTorrent 详情
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Info label="InfoHash" value={task.progress.torrent.info_hash ?? "—"} mono />
-                <Info label="状态" value={task.progress.torrent.state} />
-                <Info label="Peer 数量" value={String(task.progress.torrent.peers)} />
-                <Info label="做种 Peer" value={String(task.progress.torrent.seeders)} />
+                <Info label="InfoHash" value={torrent.info_hash ?? "—"} mono />
+                <Info label="状态" value={torrent.state} />
+                <Info label="Peer 数量" value={String(torrent.peers)} />
+                <Info label="做种 Peer" value={String(torrent.seeders)} />
                 <Info
-                  label="BT 下载速度"
-                  value={formatSpeed(task.progress.torrent.download_speed_bps)}
+                  label="文件选择"
+                  value={`${torrent.selected_files} / ${torrent.total_files}`}
                 />
                 <Info
-                  label="BT 上传速度"
-                  value={formatSpeed(task.progress.torrent.upload_speed_bps)}
+                  label="BT 已下载"
+                  value={`${formatBytes(torrent.downloaded_bytes)} / ${formatBytes(
+                    torrent.selected_bytes || torrent.total_bytes,
+                  )}`}
+                />
+                <Info
+                  label="BT 下载速度"
+                  value={formatSpeed(torrent.download_speed_bps)}
+                />
+                <Info
+                  label="BT 做种上传"
+                  value={formatBytes(torrent.uploaded_bytes)}
+                />
+                <Info
+                  label="BT 做种上传速度"
+                  value={formatSpeed(torrent.upload_speed_bps)}
                 />
                 <Info
                   label="共享率"
                   value={
-                    task.progress.torrent.share_ratio_target > 0
-                      ? `${task.progress.torrent.share_ratio.toFixed(2)} / ${task.progress.torrent.share_ratio_target.toFixed(2)}`
-                      : task.progress.torrent.share_ratio.toFixed(2)
+                    torrent.share_ratio_target > 0
+                      ? `${torrent.share_ratio.toFixed(2)} / ${torrent.share_ratio_target.toFixed(2)}`
+                      : torrent.share_ratio.toFixed(2)
                   }
                 />
                 <Info
-                  label="文件选择"
-                  value={`${task.progress.torrent.selected_files} / ${task.progress.torrent.total_files}`}
+                  label="S3 已上传"
+                  value={`${formatBytes(task.uploaded_bytes)}${
+                    task.total_bytes ? ` / ${formatBytes(task.total_bytes)}` : ""
+                  }`}
                 />
                 <Info
-                  label="已下载"
-                  value={`${formatBytes(task.progress.torrent.downloaded_bytes)} / ${formatBytes(
-                    task.progress.torrent.selected_bytes || task.progress.torrent.total_bytes,
-                  )}`}
+                  label="S3 上传进度"
+                  value={percentLabel(task.progress.upload_progress)}
                 />
+                <Info
+                  label="S3 上传速度"
+                  value={formatSpeed(
+                    task.stage === "uploading" ? task.progress.upload_speed_bps : 0,
+                  )}
+                />
+              </div>
+            </section>
+          ) : null}
+
+          {isTorrentTask ? (
+            <section className="panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-4 sm:px-5">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <FileText className="h-4 w-4 text-amber-700" />
+                  种子文件
+                </div>
+                {metadataResolved && torrentFiles.length > 0 ? (
+                  <span className="text-[11px] text-slate-500">
+                    已选 {fileDraft.length} / {torrentFiles.length} 个文件 ·{" "}
+                    {formatBytes(selectedFileSize)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="p-4 sm:p-5">
+                {!metadataResolved ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    正在从 Peer 获取 Torrent 元数据与文件列表…
+                  </div>
+                ) : torrentFiles.length === 0 ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <FileWarning className="h-4 w-4" />
+                    该 Torrent 没有可下载文件。
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {editableFiles ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setFileDraft(torrentFiles.map((file) => file.index))}
+                        >
+                          全选
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setFileDraft([])}
+                        >
+                          全不选
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={updateFiles.isPending || fileDraft.length === 0}
+                          onClick={() => updateFiles.mutate()}
+                        >
+                          {updateFiles.isPending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Save className="h-3.5 w-3.5" />
+                          )}
+                          保存选择
+                        </Button>
+                      </div>
+                    ) : null}
+                    <div className="max-h-[360px] divide-y divide-slate-100 overflow-auto rounded-xl border border-slate-200 bg-slate-50/50">
+                      {torrentFiles.map((file) => {
+                        const checked = fileDraft.includes(file.index);
+                        return (
+                          <label
+                            key={file.index}
+                            className={cn(
+                              "flex cursor-pointer items-center gap-3 px-3 py-2.5 text-xs",
+                              !editableFiles && "cursor-default",
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!editableFiles}
+                              onChange={() => toggleFile(file.index)}
+                              className="h-4 w-4 accent-amber-600"
+                            />
+                            <span className="min-w-0 flex-1 break-all font-mono text-[11px] text-slate-700">
+                              {file.path}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] text-slate-500">
+                              {formatBytes(file.size)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           ) : null}
