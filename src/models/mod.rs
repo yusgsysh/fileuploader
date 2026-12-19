@@ -320,10 +320,10 @@ impl AppSettings {
         if let Ok(v) = std::env::var("TORRENT_CLEANUP_AFTER_UPLOAD") {
             s.torrent_cleanup_after_upload = !matches!(v.as_str(), "0" | "false" | "no");
         }
-        if let Ok(v) = std::env::var("TORRENT_SHARE_RATIO") {
-            if let Ok(v) = v.parse::<f64>() {
-                s.torrent_share_ratio = v;
-            }
+        if let Ok(v) = std::env::var("TORRENT_SHARE_RATIO")
+            && let Ok(v) = v.parse::<f64>()
+        {
+            s.torrent_share_ratio = v;
         }
         s
     }
