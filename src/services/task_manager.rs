@@ -2858,7 +2858,9 @@ mod tests {
         let budget = TransferBudget::new(&settings, Some(256 * MIB));
         assert_eq!(budget.total_tasks, 3);
         assert_eq!((budget.pending_parts, budget.upload_concurrency), (1, 1));
-        assert!(!budget.limited);
+        // The default configuration has 4 task slots (2 HTTP + 1 MEGA + 1
+        // torrent), so the 256 MiB memory budget clamps the total to 3.
+        assert!(budget.limited);
 
         let largest = settings.max_file_bytes.max(settings.mega_max_task_bytes);
         let part = effective_part_size(settings.part_size_bytes, Some(largest));
@@ -2887,7 +2889,7 @@ mod tests {
     fn without_a_memory_limit_the_configured_concurrency_is_used() {
         let settings = AppSettings::default();
         let budget = TransferBudget::new(&settings, None);
-        assert_eq!(budget.total_tasks, 3);
+        assert_eq!(budget.total_tasks, 4);
         assert_eq!((budget.pending_parts, budget.upload_concurrency), (1, 1));
         assert!(!budget.limited);
     }

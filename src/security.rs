@@ -269,7 +269,7 @@ pub fn validate_magnet_uri(raw: &str) -> Result<Url, String> {
         return Err("Only magnet: URIs are allowed for BitTorrent downloads".into());
     }
     if !raw
-        .get(8..)
+        .get(7..)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('?'))
     {
         return Err("Invalid Magnet URI".into());

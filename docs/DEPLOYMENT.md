@@ -197,10 +197,11 @@ recreated; failed tasks can be retried. A safe SQLite copy is taken while the co
 or with `sqlite3 fileuploader.db '.backup ...'` while it runs.
 
 Memory is bounded by
-`part_size × (max_pending_parts + upload_concurrency + 1) × (max_http_tasks + max_mega_tasks)`
+`part_size × (max_pending_parts + upload_concurrency + 1) × (max_http_tasks + max_mega_tasks + torrent_max_tasks)`
 plus the ~32 MiB idle process and HTTP/TLS buffers, not by file size. The defaults
-(16 MiB parts, 1 pending, 1 upload, 2 HTTP + 1 MEGA task) use 144 MiB of transfer buffers
-and fit a 256 MiB container. Compose sets `mem_limit: 256m`, `memswap_limit: 256m`,
+(16 MiB parts, 1 pending, 1 upload, 2 HTTP + 1 MEGA + 1 torrent slot) are clamped by the
+container memory limit to three concurrent transfer pipelines, which use 144 MiB of transfer
+buffers and fit a 256 MiB container. Compose sets `mem_limit: 256m`, `memswap_limit: 256m`,
 `cpus: 2`, and `pids_limit: 256`. The server reads the container's cgroup memory limit
 and reduces task concurrency and pipeline depth when the configured settings would exceed
 it (for example, 64 MiB parts allow one transfer at a time). For files above ~155 GiB the
