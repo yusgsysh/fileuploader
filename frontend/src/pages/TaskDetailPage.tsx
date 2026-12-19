@@ -285,8 +285,8 @@ export function TaskDetailPage() {
         </div>
       </section>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-5">
           <section className="panel p-4 sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
@@ -503,7 +503,7 @@ export function TaskDetailPage() {
           </section>
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {task.status === "completed" && task.s3_key ? (
             <section className="panel p-4 sm:p-5">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">

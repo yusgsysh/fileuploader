@@ -323,8 +323,8 @@ function MegaSettings({ state }: { state: SettingsState }) {
   if (isLoading || !settings) return <SettingsSkeleton />;
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="space-y-5">
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="min-w-0 space-y-5">
         <SettingsSection
           icon={ServerCog}
           title="MEGAcmd 路径"
@@ -429,7 +429,7 @@ function MegaSettings({ state }: { state: SettingsState }) {
 
       </div>
 
-      <aside className="space-y-5">
+      <aside className="min-w-0 space-y-5">
         <div className="panel p-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
@@ -881,8 +881,8 @@ function S3Settings() {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
+        <div className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">目标存储</h2>
             <Button
@@ -998,7 +998,7 @@ function S3Settings() {
           {testResult ? <TestResultCard result={testResult} /> : null}
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div ref={formPanelRef} className="panel scroll-mt-24 p-4 sm:scroll-mt-6 sm:p-5">
             <div className="flex items-center justify-between">
               <div>
