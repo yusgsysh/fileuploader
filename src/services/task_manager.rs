@@ -1876,34 +1876,30 @@ impl TaskManager {
         if let Some(timestamp) = torrent_task.seed_started_at.as_deref() {
             elapsed = seed_elapsed_since(timestamp);
         }
-        if seed_plan_for(
+        let plan = seed_plan_for(
             target_ratio,
             base_uploaded_bytes,
             total_bytes.max(0) as u64,
             elapsed,
             limit,
-        )
-        .is_none()
-        {
-            return None;
+        )?;
+        if torrent_task.seed_started_at.is_some() {
+            return Some(plan);
         }
-        if torrent_task.seed_started_at.is_none() {
-            let timestamp = crate::db::now();
-            if let Err(error) = self
-                .inner
-                .db
-                .ensure_torrent_seed_started(id, &timestamp)
-                .await
-            {
-                warn!(task_id = %id, error = %error, "failed to persist BitTorrent seeding start");
-            }
-            elapsed = seed_elapsed_since(&timestamp);
+        let timestamp = crate::db::now();
+        if let Err(error) = self
+            .inner
+            .db
+            .ensure_torrent_seed_started(id, &timestamp)
+            .await
+        {
+            warn!(task_id = %id, error = %error, "failed to persist BitTorrent seeding start");
         }
         seed_plan_for(
             target_ratio,
             base_uploaded_bytes,
             total_bytes.max(0) as u64,
-            elapsed,
+            seed_elapsed_since(&timestamp),
             limit,
         )
     }
@@ -1949,7 +1945,7 @@ impl TaskManager {
                     snapshot.download_speed_bps,
                     snapshot.upload_speed_bps,
                 );
-                if ticks % 2 == 0 && uploaded != saved_uploaded {
+                if ticks.is_multiple_of(2) && uploaded != saved_uploaded {
                     saved_uploaded = uploaded;
                     let _ = db
                         .update_torrent_seed_uploaded(
