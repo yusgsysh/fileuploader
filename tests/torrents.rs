@@ -56,7 +56,7 @@ async fn torrent_upload_validates_file_bytes(app: Application) {
             "torrent",
             laravel::http::client::Attachment::from_data(&b"not a torrent"[..], "sample.torrent"),
         )
-        .form(&[("s3_config_id", "default")])
+        .form([("s3_config_id", "default")])
         .await
         .assert_bad_request()
         .assert_json_path("error.code", "bad_request");
