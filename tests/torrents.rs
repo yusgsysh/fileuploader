@@ -39,7 +39,7 @@ async fn torrent_routes_require_authentication(app: Application) {
     app.post("/api/torrents/upload")
         .attach(
             "torrent",
-            laravel::http::client::Attachment::from_data(b"invalid", "sample.torrent"),
+            laravel::http::client::Attachment::from_data(&b"invalid"[..], "sample.torrent"),
         )
         .await
         .assert_unauthorized();
@@ -54,7 +54,7 @@ async fn torrent_upload_validates_file_bytes(app: Application) {
         .with_cookies_from(&session)
         .attach(
             "torrent",
-            laravel::http::client::Attachment::from_data(b"not a torrent", "sample.torrent"),
+            laravel::http::client::Attachment::from_data(&b"not a torrent"[..], "sample.torrent"),
         )
         .form(&[("s3_config_id", "default")])
         .await
