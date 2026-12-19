@@ -39,7 +39,7 @@ use crate::{
         http::{HttpDownloader, HttpSourceSpec},
         mega::{self, MegaFile, MegaService},
         s3::{S3Service, StreamPart, UploadRequest, public_object_url},
-        torrent::{self, TorrentService, TorrentSource},
+        torrent::{self, TorrentHandle, TorrentService, TorrentSource},
     },
     support::config::create_private_dir,
 };
