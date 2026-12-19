@@ -2,7 +2,7 @@
 
 ## Method
 
-`.github/workflows/performance.yml` measures two release binaries **on the same
+The performance benchmark measures two release binaries **on the same
 GitHub-hosted `ubuntu-24.04` runner, back to back**:
 
 - **Baseline deployment**: the commit recorded in
