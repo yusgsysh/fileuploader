@@ -914,6 +914,8 @@ pub struct SystemStatus {
     pub queued_tasks: usize,
     pub mega_temp_bytes: i64,
     pub mega_temp_dirs: usize,
+    pub torrent_temp_bytes: i64,
+    pub torrent_temp_dirs: usize,
     pub settings: RuntimeSummary,
     pub mega: MegaStatus,
 }
@@ -932,6 +934,7 @@ pub struct TaskCounts {
 pub struct RuntimeSummary {
     pub max_http_tasks: i64,
     pub max_mega_tasks: i64,
+    pub torrent_max_tasks: i64,
     pub upload_concurrency: i64,
     pub part_size_bytes: i64,
     pub http_buffer_bytes: i64,

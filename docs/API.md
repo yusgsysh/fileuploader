@@ -54,7 +54,7 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
 | `DELETE` | `/api/s3/configs/{id}` | yes | `409` while a task references it |
 | `GET` | `/api/s3/buckets` | yes | List buckets for a configuration (`config_id`, default config otherwise) |
 | `POST` | `/api/s3/test` | yes | Connectivity test; always `200` with `{ok,message,bucket_count,latency_ms}` |
-| `GET` | `/api/system/status` | yes | Version, uptime, task counts, MEGA temp usage, runtime limits |
+| `GET` | `/api/system/status` | yes | Version, uptime, task counts, MEGA/BitTorrent temp usage, runtime limits |
 | `GET` | `/api/system/mega/status` | yes | MEGAcmd installation, server, login, paths |
 | `POST` | `/api/system/mega/test` | yes | Optional `{url}`; returns `{ok,checks[]}` |
 
@@ -87,7 +87,7 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
 - `PUT /api/torrents/{id}/files` replaces the selection with non-empty file indices and returns
   the updated file list. Selection is rejected once uploading has started.
 - `POST /api/s3/test` accepts `{"config_id":"default"}` or `{"config":{"...full configuration..."}}`.
-- `GET /api/system/status` includes the runtime limits and MEGA temporary-directory usage;
+- `GET /api/system/status` includes the runtime limits plus MEGA and BitTorrent temporary-directory usage;
   `GET /api/system/mega/status` includes a human-readable message.
 
 ## Live events

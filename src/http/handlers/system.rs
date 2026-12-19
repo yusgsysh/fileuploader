@@ -35,11 +35,17 @@ pub async fn status(
     let mega_status = mega_service.status(&settings).await;
     // Walking a large per-task temp tree costs many stat calls. Keep it off
     // the async workers so status polls cannot stall request handling.
-    let temp_dir = settings.mega_temp_dir.clone();
-    let (temp_bytes, temp_dirs) =
-        tokio::task::spawn_blocking(move || mega::temp_usage(Path::new(&temp_dir)))
-            .await
-            .unwrap_or((0, 0));
+    let mega_temp_dir = settings.mega_temp_dir.clone();
+    let torrent_temp_dir = settings.torrent_temp_dir.clone();
+    let ((mega_temp_bytes, mega_temp_dirs), (torrent_temp_bytes, torrent_temp_dirs)) =
+        tokio::task::spawn_blocking(move || {
+            (
+                mega::temp_usage(Path::new(&mega_temp_dir)),
+                mega::temp_usage(Path::new(&torrent_temp_dir)),
+            )
+        })
+        .await
+        .unwrap_or(((0, 0), (0, 0)));
 
     Ok(Json(SystemStatus {
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -48,11 +54,14 @@ pub async fn status(
         queued_tasks: counts.pending.max(0) as usize,
         active_tasks: manager.active_count(),
         tasks: counts,
-        mega_temp_bytes: temp_bytes,
-        mega_temp_dirs: temp_dirs,
+        mega_temp_bytes,
+        mega_temp_dirs,
+        torrent_temp_bytes,
+        torrent_temp_dirs,
         settings: RuntimeSummary {
             max_http_tasks: settings.max_http_tasks,
             max_mega_tasks: settings.max_mega_tasks,
+            torrent_max_tasks: settings.torrent_max_tasks,
             upload_concurrency: settings.upload_concurrency,
             part_size_bytes: settings.part_size_bytes,
             http_buffer_bytes: settings.http_buffer_bytes,

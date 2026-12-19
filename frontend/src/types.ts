@@ -288,9 +288,12 @@ export interface SystemStatus {
   queued_tasks: number;
   mega_temp_bytes: number;
   mega_temp_dirs: number;
+  torrent_temp_bytes: number;
+  torrent_temp_dirs: number;
   settings: {
     max_http_tasks: number;
     max_mega_tasks: number;
+    torrent_max_tasks: number;
     upload_concurrency: number;
     part_size_bytes: number;
     http_buffer_bytes: number;

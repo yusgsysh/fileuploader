@@ -92,6 +92,12 @@ export function AppShell() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
+                <span>BT 临时空间</span>
+                <span className="font-mono text-slate-800">
+                  {system ? formatBytes(system.torrent_temp_bytes) : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
                 <span>MEGAcmd</span>
                 <span
                   className={cn(
@@ -117,7 +123,9 @@ export function AppShell() {
               <span>
                 v{system?.version ?? "0.1.0"} ·{" "}
                 <span className="text-slate-600">
-                  {(system?.settings.max_http_tasks ?? 3) + (system?.settings.max_mega_tasks ?? 1)}{" "}
+                  {(system?.settings.max_http_tasks ?? 3) +
+                    (system?.settings.max_mega_tasks ?? 1) +
+                    (system?.settings.torrent_max_tasks ?? 1)}{" "}
                   个并发槽位
                 </span>
               </span>
