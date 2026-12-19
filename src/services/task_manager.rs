@@ -1664,7 +1664,7 @@ impl TaskManager {
         settings: &AppSettings,
         progress: &ProgressHandle,
         token: &CancellationToken,
-        path: &PathBuf,
+        path: &Path,
         expected_size: i64,
         key: String,
         content_type: Option<String>,
@@ -1680,7 +1680,7 @@ impl TaskManager {
         let (tx, rx) = mpsc::channel(transfer.pending_parts);
         let file_cancel = token.child_token();
         let sender_cancel = file_cancel.clone();
-        let sender_path = path.clone();
+        let sender_path = path.to_path_buf();
         let sender_part_size = file_part_size as usize;
         let sender = tokio::spawn(async move {
             stream_local_file(
@@ -1844,15 +1844,16 @@ impl TaskManager {
             .filter(|file| file.selected)
             .cloned()
             .collect::<Vec<_>>();
-        if existing_files.is_empty()
+        let empty_selection = existing_files.is_empty()
             && torrent_task
                 .requested_files()
-                .is_some_and(|files| files.is_empty())
-        {
+                .is_some_and(|files| files.is_empty());
+        let no_selected_files = !existing_files.is_empty() && selected_entries.is_empty();
+        if empty_selection || no_selected_files {
             return Err(TaskFailure::failed("Select at least one torrent file"));
-        } else if selected_entries.is_empty() {
-            return Err(TaskFailure::failed("Select at least one torrent file"));
-        } else if marker.is_file()
+        }
+        if !existing_files.is_empty()
+            && marker.is_file()
             && let Ok(local_files) = collect_torrent_files(&task_dir, &selected_entries).await
         {
             let total: i64 = local_files.iter().map(|file| file.size).sum();
@@ -2743,7 +2744,7 @@ fn truncate_error(message: &str, max: usize) -> String {
 }
 
 async fn stream_local_file(
-    path: &PathBuf,
+    path: &Path,
     expected_size: i64,
     part_size: usize,
     tx: mpsc::Sender<StreamPart>,
