@@ -316,8 +316,14 @@ impl AppSettings {
             torrent_metadata_timeout_secs,
             "TORRENT_METADATA_TIMEOUT_SECS"
         );
+        env_i64!(torrent_seed_timeout_secs, "TORRENT_SEED_TIMEOUT_SECS");
         if let Ok(v) = std::env::var("TORRENT_CLEANUP_AFTER_UPLOAD") {
             s.torrent_cleanup_after_upload = !matches!(v.as_str(), "0" | "false" | "no");
+        }
+        if let Ok(v) = std::env::var("TORRENT_SHARE_RATIO") {
+            if let Ok(v) = v.parse::<f64>() {
+                s.torrent_share_ratio = v;
+            }
         }
         s
     }
@@ -424,6 +430,14 @@ impl AppSettings {
             return Err(
                 "BitTorrent metadata timeout must be between 30 seconds and 24 hours".into(),
             );
+        }
+        if !self.torrent_share_ratio.is_finite()
+            || !(0.0..=100.0).contains(&self.torrent_share_ratio)
+        {
+            return Err("BitTorrent share ratio must be between 0 and 100".into());
+        }
+        if !(0..=7 * 24 * 60 * 60).contains(&self.torrent_seed_timeout_secs) {
+            return Err("BitTorrent seed timeout must be between 0 and 7 days".into());
         }
         Ok(())
     }
