@@ -113,12 +113,18 @@ export function TorrentsPage() {
   });
 
   const action = useMutation({
-    mutationFn: ({ kind, id }: { kind: "pause" | "resume" | "cancel" | "retry" | "delete"; id: string }) => {
+    mutationFn: async ({
+      kind,
+      id,
+    }: {
+      kind: "pause" | "resume" | "cancel" | "retry" | "delete";
+      id: string;
+    }): Promise<unknown> => {
       if (kind === "pause") return api.pauseTorrent(id);
       if (kind === "resume") return api.resumeTorrent(id);
       if (kind === "cancel") return api.cancelTorrent(id);
       if (kind === "retry") return api.retryTask(id);
-      return api.deleteTorrent(id);
+      await api.deleteTorrent(id);
     },
     onSuccess: (_value, { kind, id }) => {
       if (kind === "delete" && selectedId === id) setSelectedId(null);
