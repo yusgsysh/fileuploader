@@ -18,6 +18,7 @@ pub enum SourceType {
     Auto,
     Http,
     Mega,
+    Torrent,
 }
 
 impl SourceType {
@@ -26,6 +27,7 @@ impl SourceType {
             Self::Auto => "auto",
             Self::Http => "http",
             Self::Mega => "mega",
+            Self::Torrent => "torrent",
         }
     }
 
@@ -33,6 +35,7 @@ impl SourceType {
         match value {
             "http" => Self::Http,
             "mega" => Self::Mega,
+            "torrent" => Self::Torrent,
             _ => Self::Auto,
         }
     }
@@ -43,6 +46,7 @@ impl SourceType {
 pub enum ResolvedSource {
     Http,
     Mega,
+    Torrent,
 }
 
 impl ResolvedSource {
@@ -50,6 +54,7 @@ impl ResolvedSource {
         match self {
             Self::Http => "http",
             Self::Mega => "mega",
+            Self::Torrent => "torrent",
         }
     }
 
@@ -57,6 +62,7 @@ impl ResolvedSource {
         match value {
             "http" => Some(Self::Http),
             "mega" => Some(Self::Mega),
+            "torrent" => Some(Self::Torrent),
             _ => None,
         }
     }
@@ -109,6 +115,7 @@ pub enum TaskStage {
     #[default]
     Pending,
     Downloading,
+    Seeding,
     PreparingUpload,
     Uploading,
     Finalizing,
@@ -122,6 +129,7 @@ impl TaskStage {
         match self {
             Self::Pending => "pending",
             Self::Downloading => "downloading",
+            Self::Seeding => "seeding",
             Self::PreparingUpload => "preparing_upload",
             Self::Uploading => "uploading",
             Self::Finalizing => "finalizing",
@@ -134,6 +142,7 @@ impl TaskStage {
     pub fn parse(value: &str) -> Self {
         match value {
             "downloading" => Self::Downloading,
+            "seeding" => Self::Seeding,
             "preparing_upload" => Self::PreparingUpload,
             "uploading" => Self::Uploading,
             "finalizing" => Self::Finalizing,
@@ -192,6 +201,19 @@ pub struct AppSettings {
     pub mega_max_downloads: i64,
     pub mega_auto_start_server: bool,
     pub mega_download_timeout_secs: i64,
+
+    // BitTorrent
+    pub torrent_temp_dir: String,
+    pub torrent_cleanup_after_upload: bool,
+    pub torrent_max_tasks: i64,
+    pub torrent_peer_limit: i64,
+    pub torrent_download_bps: i64,
+    pub torrent_upload_bps: i64,
+    pub torrent_listen_port: i64,
+    pub torrent_dht_port: i64,
+    pub torrent_metadata_timeout_secs: i64,
+    pub torrent_share_ratio: f64,
+    pub torrent_seed_timeout_secs: i64,
 }
 
 impl Default for AppSettings {
@@ -221,6 +243,18 @@ impl Default for AppSettings {
             mega_max_downloads: 1,
             mega_auto_start_server: true,
             mega_download_timeout_secs: 6 * 60 * 60,
+
+            torrent_temp_dir: "./tmp/torrent".into(),
+            torrent_cleanup_after_upload: true,
+            torrent_max_tasks: 1,
+            torrent_peer_limit: 50,
+            torrent_download_bps: 0,
+            torrent_upload_bps: 0,
+            torrent_listen_port: 6881,
+            torrent_dht_port: 6881,
+            torrent_metadata_timeout_secs: 600,
+            torrent_share_ratio: 0.0,
+            torrent_seed_timeout_secs: 3600,
         }
     }
 }
@@ -271,6 +305,20 @@ impl AppSettings {
         if let Ok(v) = std::env::var("MEGA_AUTO_START_SERVER") {
             s.mega_auto_start_server = !matches!(v.as_str(), "0" | "false" | "no");
         }
+        env_str!(torrent_temp_dir, "TORRENT_TEMP_DIR");
+        env_i64!(torrent_max_tasks, "TORRENT_MAX_TASKS");
+        env_i64!(torrent_peer_limit, "TORRENT_PEER_LIMIT");
+        env_i64!(torrent_download_bps, "TORRENT_DOWNLOAD_BPS");
+        env_i64!(torrent_upload_bps, "TORRENT_UPLOAD_BPS");
+        env_i64!(torrent_listen_port, "TORRENT_LISTEN_PORT");
+        env_i64!(torrent_dht_port, "TORRENT_DHT_PORT");
+        env_i64!(
+            torrent_metadata_timeout_secs,
+            "TORRENT_METADATA_TIMEOUT_SECS"
+        );
+        if let Ok(v) = std::env::var("TORRENT_CLEANUP_AFTER_UPLOAD") {
+            s.torrent_cleanup_after_upload = !matches!(v.as_str(), "0" | "false" | "no");
+        }
         s
     }
 
@@ -290,6 +338,7 @@ impl AppSettings {
         };
         self.mega_home = make_absolute(&self.mega_home);
         self.mega_temp_dir = make_absolute(&self.mega_temp_dir);
+        self.torrent_temp_dir = make_absolute(&self.torrent_temp_dir);
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -349,6 +398,32 @@ impl AppSettings {
         }
         if !(60..=7 * 24 * 60 * 60).contains(&self.mega_download_timeout_secs) {
             return Err("MEGA download timeout must be between 1 minute and 7 days".into());
+        }
+        if self.torrent_temp_dir.trim().is_empty() {
+            return Err("BitTorrent temporary directory cannot be empty".into());
+        }
+        if !(1..=16).contains(&self.torrent_max_tasks) {
+            return Err("BitTorrent task concurrency must be between 1 and 16".into());
+        }
+        if !(0..=1000).contains(&self.torrent_peer_limit) {
+            return Err("BitTorrent peer limit must be between 0 and 1000".into());
+        }
+        if !(0..=4_294_967_295).contains(&self.torrent_download_bps)
+            || !(0..=4_294_967_295).contains(&self.torrent_upload_bps)
+        {
+            return Err(
+                "BitTorrent speed limits must be between 0 and 4294967295 bytes per second".into(),
+            );
+        }
+        if !(0..=65535).contains(&self.torrent_listen_port)
+            || !(0..=65535).contains(&self.torrent_dht_port)
+        {
+            return Err("BitTorrent ports must be between 0 and 65535".into());
+        }
+        if !(30..=86_400).contains(&self.torrent_metadata_timeout_secs) {
+            return Err(
+                "BitTorrent metadata timeout must be between 30 seconds and 24 hours".into(),
+            );
         }
         Ok(())
     }
@@ -605,6 +680,102 @@ impl TaskRecord {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateTorrentRequest {
+    #[serde(alias = "magnet")]
+    pub url: String,
+    #[serde(default)]
+    pub s3_config_id: Option<String>,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    pub object_key: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub allow_overwrite: bool,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default, alias = "files")]
+    pub selected_files: Option<Vec<usize>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TorrentTaskRecord {
+    pub task_id: String,
+    pub info_hash: Option<String>,
+    pub torrent_name: Option<String>,
+    pub torrent_id: Option<i64>,
+    pub paused: bool,
+    pub metadata_resolved: bool,
+    pub total_bytes: i64,
+    pub selected_bytes: i64,
+    pub requested_files_json: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl TorrentTaskRecord {
+    pub fn requested_files(&self) -> Option<Vec<usize>> {
+        self.requested_files_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Vec<usize>>(raw).ok())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TorrentFileRecord {
+    pub task_id: String,
+    pub file_index: i64,
+    pub path: String,
+    pub size: i64,
+    pub content_type: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TorrentTaskDto {
+    #[serde(flatten)]
+    pub task: TaskDto,
+    pub info_hash: Option<String>,
+    pub torrent_name: Option<String>,
+    pub paused: bool,
+    pub metadata_resolved: bool,
+    pub total_files: usize,
+    pub selected_files: usize,
+    pub torrent_total_bytes: i64,
+    pub selected_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TorrentFileDto {
+    pub index: usize,
+    pub path: String,
+    pub size: i64,
+    pub content_type: Option<String>,
+    pub selected: bool,
+}
+
+impl From<&TorrentFileRecord> for TorrentFileDto {
+    fn from(file: &TorrentFileRecord) -> Self {
+        Self {
+            index: file.file_index.max(0) as usize,
+            path: file.path.clone(),
+            size: file.size,
+            content_type: file.content_type.clone(),
+            selected: file.selected,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TorrentDetailDto {
+    #[serde(flatten)]
+    pub torrent: TorrentTaskDto,
+    pub files: Vec<TorrentFileDto>,
+    pub history: Vec<TaskHistoryItem>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskDto {
     pub id: String,
@@ -650,6 +821,7 @@ pub struct ProgressDto {
     pub parts_total: Option<usize>,
     pub parts: Vec<PartInfo>,
     pub mega: Option<MegaProgress>,
+    pub torrent: Option<TorrentProgress>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -669,6 +841,26 @@ pub struct MegaProgress {
     pub files_done: usize,
     pub current_file: Option<String>,
     pub percentage: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TorrentProgress {
+    pub info_hash: Option<String>,
+    pub state: String,
+    pub peers: u32,
+    pub seeders: u32,
+    pub download_speed_bps: f64,
+    pub upload_speed_bps: f64,
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
+    pub total_bytes: u64,
+    pub selected_bytes: i64,
+    pub total_files: usize,
+    pub selected_files: usize,
+    pub metadata_resolved: bool,
+    pub paused: bool,
+    pub share_ratio: f64,
+    pub share_ratio_target: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]

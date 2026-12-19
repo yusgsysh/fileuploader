@@ -5,6 +5,7 @@ import {
   ArrowUpFromLine,
   ListChecks,
   LogOut,
+  Magnet,
   Settings2,
   Wifi,
   WifiOff,
@@ -18,6 +19,7 @@ import { cn, formatBytes } from "@/lib/utils";
 const navItems = [
   { to: "/", label: "新建任务", icon: ArrowUpFromLine, end: true },
   { to: "/tasks", label: "任务列表", icon: ListChecks },
+  { to: "/torrents", label: "磁力下载", icon: Magnet },
   { to: "/settings", label: "设置", icon: Settings2 },
 ];
 

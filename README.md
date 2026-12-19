@@ -1,8 +1,8 @@
 # FileUploader
 
-Self-hosted transfer service: download a public HTTP(S) file or a MEGA share and stream it into
-an S3-compatible bucket. Rust backend ([Laravel for Rust](https://github.com/laravel/rust)) with a
-React SPA.
+Self-hosted transfer service: download a public HTTP(S) file, a MEGA share, or a BitTorrent
+magnet and stream it into an S3-compatible bucket. Rust backend
+([Laravel for Rust](https://github.com/laravel/rust)) with a React SPA.
 
 ## Quick start (Docker)
 
@@ -65,7 +65,7 @@ The **Test** button distinguishes DNS, connection, timeout, credential, signatur
 errors, and always reports a DNS failure as a network problem, never as bad credentials. S3
 secrets are write-only through the API: responses expose `secret_set`, never the secret.
 
-Completed tasks can be downloaded directly. The UI asks the backend for a temporary presigned
+Completed tasks (including BitTorrent tasks) can be downloaded directly. The UI asks the backend for a temporary presigned
 S3 GET link, or for a permanent public link when the configuration has a **public base URL**
 (`S3_PUBLIC_BASE_URL` or Settings). The public base is an HTTP(S) URL — for example a CDN in
 front of the bucket — and the object key is appended to it.
@@ -85,6 +85,20 @@ docker compose exec -u app -e HOME=/app/data/mega-home \
 
 The application does not store MEGA credentials; the session lives in `MEGA_HOME` on the data
 volume.
+
+## BitTorrent
+
+Submit a `magnet:?xt=urn:btih:...` URI from the **磁力下载** page (or `/api/torrents`). A single
+long-running `librqbit` session downloads selected files into a dedicated temporary directory, then the
+existing S3 multipart engine uploads each selected file. Metadata, file selection, pause state,
+download/upload stages, attempts and history are persisted in SQLite; active torrent tasks are
+requeued after a server restart and completed local files are reused when an upload retry is needed.
+
+Torrent speed limits, peer limits, concurrency, listen/DHT ports, metadata timeout, a custom
+seeding share ratio (seeding stops automatically when reached), seeding timeout and post-upload
+cleanup are configurable in Settings or with the `TORRENT_*` variables documented in `.env.example`. The container needs outbound TCP (peers/trackers), UDP (DHT/UDP trackers) and DNS;
+publish only the configured TCP listen port and UDP DHT port when inbound peers are wanted. See
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for Podman, UFW and volume details.
 
 ## API
 

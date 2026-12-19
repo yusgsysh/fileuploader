@@ -9,7 +9,7 @@
 #   loginctl enable-linger "$USER"
 
 [Unit]
-Description=FileUploader (HTTP/MEGA streaming to S3)
+Description=FileUploader (HTTP/MEGA/BitTorrent streaming to S3)
 Documentation=https://github.com/yusgsysh/fileuploader
 After=network-online.target
 Wants=network-online.target
@@ -21,8 +21,11 @@ Pull=newer
 AutoUpdate=registry
 EnvironmentFile=%h/.config/fileuploader/fileuploader.env
 PublishPort=8080:8080
+PublishPort=6881:6881/tcp
+PublishPort=6881:6881/udp
 Volume=fileuploader-data:/app/data:U
 Volume=fileuploader-mega-tmp:/app/tmp/mega:U
+Volume=fileuploader-torrent-tmp:/app/tmp/torrent:U
 Environment=SERVER_HOST=0.0.0.0
 Environment=SERVER_PORT=8080
 Environment=APP_ENV=production

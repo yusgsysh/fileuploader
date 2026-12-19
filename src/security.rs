@@ -218,8 +218,11 @@ pub fn is_forbidden_ip(ip: IpAddr) -> bool {
 
 pub fn detect_source(url: &Url, requested: SourceType) -> Result<SourceType, String> {
     let mega = is_mega_host(url);
+    let torrent = url.scheme() == "magnet";
     match requested {
-        SourceType::Auto => Ok(if mega {
+        SourceType::Auto => Ok(if torrent {
+            SourceType::Torrent
+        } else if mega {
             SourceType::Mega
         } else {
             SourceType::Http
@@ -234,9 +237,75 @@ pub fn detect_source(url: &Url, requested: SourceType) -> Result<SourceType, Str
             if mega {
                 return Err("MEGA links must use the MEGA download source".into());
             }
+            if torrent {
+                return Err("Magnet links must use the BitTorrent download source".into());
+            }
             Ok(SourceType::Http)
         }
+        SourceType::Torrent => {
+            if !torrent {
+                return Err("BitTorrent source selected, but the URL is not a magnet URI".into());
+            }
+            Ok(SourceType::Torrent)
+        }
     }
+}
+
+/// Validate a Magnet URI before handing it to librqbit. Only v1 info hashes
+/// (`urn:btih:`) are accepted because that is what the downloader exposes.
+pub fn validate_magnet_uri(raw: &str) -> Result<Url, String> {
+    if raw.trim().len() > MAX_URL_CHARS {
+        return Err("Magnet URI is too long".into());
+    }
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("Magnet URI is required".into());
+    }
+    if raw.chars().any(char::is_control) {
+        return Err("Magnet URI contains control characters".into());
+    }
+    let url = Url::parse(raw).map_err(|_| "Invalid Magnet URI".to_string())?;
+    if url.scheme() != "magnet" {
+        return Err("Only magnet: URIs are allowed for BitTorrent downloads".into());
+    }
+    if !raw
+        .get(8..)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('?'))
+    {
+        return Err("Invalid Magnet URI".into());
+    }
+    for (key, value) in url.query_pairs() {
+        if key.eq_ignore_ascii_case("xt")
+            && let Some(hash) = value.strip_prefix("urn:btih:")
+        {
+            let hash = hash.trim();
+            let valid = (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+                || (hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_alphanumeric()));
+            if valid {
+                return Ok(url);
+            }
+        }
+    }
+    Err("Magnet URI is missing a valid xt=urn:btih: info hash".into())
+}
+
+/// Normalized 40-character hex v1 info hash when it is present in the magnet.
+pub fn magnet_info_hash(raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "magnet" {
+        return None;
+    }
+    for (key, value) in url.query_pairs() {
+        if key.eq_ignore_ascii_case("xt")
+            && let Some(hash) = value.strip_prefix("urn:btih:")
+        {
+            let hash = hash.trim();
+            if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Some(hash.to_ascii_lowercase());
+            }
+        }
+    }
+    None
 }
 
 pub fn is_mega_host(url: &Url) -> bool {
@@ -574,6 +643,21 @@ mod tests {
         assert_eq!(
             filename_from_content_disposition("attachment; filename*=UTF-8''na%C3%AFve%20file.zip"),
             Some("naïve file.zip".into())
+        );
+    }
+
+    #[test]
+    fn validates_magnet_uris() {
+        assert!(
+            validate_magnet_uri("magnet:?xt=urn:btih:cab507494d02ebb1178b38f2e9d7be299c86b862")
+                .is_ok()
+        );
+        assert!(validate_magnet_uri("magnet:?xt=urn:btih:not-a-hash").is_err());
+        assert!(validate_magnet_uri("https://example.com/file.torrent").is_err());
+        assert!(validate_magnet_uri("magnet:?dn=file").is_err());
+        assert_eq!(
+            magnet_info_hash("magnet:?xt=urn:btih:CAB507494D02EBB1178B38F2E9D7BE299C86B862"),
+            Some("cab507494d02ebb1178b38f2e9d7be299c86b862".into())
         );
     }
 

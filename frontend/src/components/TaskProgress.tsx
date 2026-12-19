@@ -20,6 +20,10 @@ export function TaskProgress({
   const download = task.progress.download_progress ?? task.progress.mega?.percentage ?? null;
   const upload = task.progress.upload_progress ?? null;
   const active = task.status === "running";
+  const torrent = task.progress.torrent;
+  const torrentDownloading =
+    active && torrent && (task.stage === "downloading" || task.stage === "seeding");
+  const torrentSeeding = active && task.stage === "seeding";
   const unknownDownload = active && download === null && task.downloaded_bytes > 0;
   const unknownUpload =
     active && upload === null && task.uploaded_bytes > 0 && task.downloaded_bytes > 0;
@@ -30,7 +34,7 @@ export function TaskProgress({
         <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px]">
           <span className="inline-flex items-center gap-1.5 text-slate-600">
             <ArrowDownToLine className="h-3.5 w-3.5 text-cyan-600" />
-            下载
+            {torrentSeeding ? "BT 下载（完成）" : torrentDownloading ? "BT 下载" : "下载"}
           </span>
           <span className="flex items-center gap-2 font-mono text-slate-600">
             <span className="text-slate-700">
@@ -55,7 +59,7 @@ export function TaskProgress({
         <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px]">
           <span className="inline-flex items-center gap-1.5 text-slate-600">
             <ArrowUpFromLine className="h-3.5 w-3.5 text-emerald-600" />
-            上传
+            {torrentSeeding ? "BT 做种上传" : torrentDownloading ? "BT 上传" : "上传"}
           </span>
           <span className="flex items-center gap-2 font-mono text-slate-600">
             <span className="text-slate-700">
@@ -89,6 +93,10 @@ export function TaskProgress({
             {task.total_bytes ? `共 ${formatBytes(task.total_bytes)}` : "大小未知"}
             {task.progress.eta_secs !== null && task.progress.eta_secs !== undefined
               ? ` · 剩余 ${formatDuration(task.progress.eta_secs)}`
+              : ""}
+            {torrent ? ` · Peer ${torrent.peers}` : ""}
+            {torrent && torrent.share_ratio_target > 0
+              ? ` · 共享率 ${torrent.share_ratio.toFixed(2)} / ${torrent.share_ratio_target.toFixed(2)}`
               : ""}
           </span>
         </div>

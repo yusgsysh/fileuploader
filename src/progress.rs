@@ -15,7 +15,7 @@ use crate::{
     db::{Store, now},
     models::{
         MegaProgress, PartInfo, ProgressDto, ResolvedSource, ServerEvent, SourceType, TaskDto,
-        TaskRecord, TaskStage, TaskStatus,
+        TaskRecord, TaskStage, TaskStatus, TorrentProgress,
     },
 };
 
@@ -26,6 +26,7 @@ pub struct ProgressState {
     pub parts: RwLock<Vec<PartInfo>>,
     pub parts_total: RwLock<Option<usize>>,
     pub mega: RwLock<Option<MegaProgress>>,
+    pub torrent: RwLock<Option<TorrentProgress>>,
     pub speed: RwLock<SpeedState>,
     pub started: Instant,
     pub persist_counter: AtomicU64,
@@ -206,6 +207,7 @@ impl ProgressRegistry {
             parts: RwLock::new(Vec::new()),
             parts_total: RwLock::new(None),
             mega: RwLock::new(None),
+            torrent: RwLock::new(None),
             speed: RwLock::new(SpeedState::default()),
             started: Instant::now(),
             persist_counter: AtomicU64::new(0),
@@ -535,6 +537,28 @@ impl ProgressHandle {
         *self.inner.mega.write().unwrap() = mega;
     }
 
+    pub fn set_torrent(&self, torrent: Option<TorrentProgress>) {
+        *self.inner.torrent.write().unwrap() = torrent;
+    }
+
+    pub fn torrent(&self) -> Option<TorrentProgress> {
+        self.inner.torrent.read().unwrap().clone()
+    }
+
+    pub fn set_torrent_metadata(
+        &self,
+        selected_bytes: i64,
+        total_files: usize,
+        selected_files: usize,
+    ) {
+        let mut guard = self.inner.torrent.write().unwrap();
+        if let Some(torrent) = guard.as_mut() {
+            torrent.selected_bytes = selected_bytes;
+            torrent.total_files = total_files;
+            torrent.selected_files = selected_files;
+        }
+    }
+
     pub fn set_parts_total(&self, total: Option<usize>) {
         *self.inner.parts_total.write().unwrap() = total;
     }
@@ -576,6 +600,7 @@ impl ProgressHandle {
         };
         let parts_total = *self.inner.parts_total.read().unwrap();
         let mega = self.inner.mega.read().unwrap().clone();
+        let torrent = self.inner.torrent.read().unwrap().clone();
         let total = task.total_bytes;
         let download_progress = percent(downloaded, total);
         let upload_progress = percent(uploaded, total);
@@ -584,17 +609,24 @@ impl ProgressHandle {
             _ => None,
         };
         let eta_secs = estimate_eta(total, downloaded, uploaded, speed, task.stage_enum());
+        let active = task.status_enum().is_active();
+        let torrent_active = active
+            && matches!(
+                task.stage_enum(),
+                TaskStage::Downloading | TaskStage::Seeding
+            )
+            && torrent.is_some();
+        let (download_speed_bps, upload_speed_bps) =
+            if let Some(torrent) = torrent.as_ref().filter(|_| torrent_active) {
+                (torrent.download_speed_bps, torrent.upload_speed_bps)
+            } else if active {
+                (speed.download_bps, speed.upload_bps)
+            } else {
+                (0.0, 0.0)
+            };
         let progress = ProgressDto {
-            download_speed_bps: if task.status_enum().is_active() {
-                speed.download_bps
-            } else {
-                0.0
-            },
-            upload_speed_bps: if task.status_enum().is_active() {
-                speed.upload_bps
-            } else {
-                0.0
-            },
+            download_speed_bps,
+            upload_speed_bps,
             download_progress,
             upload_progress,
             overall_progress,
@@ -603,6 +635,7 @@ impl ProgressHandle {
             parts_total,
             parts,
             mega,
+            torrent,
         };
         record_to_dto(&task, &progress, downloaded, uploaded)
     }
@@ -782,6 +815,9 @@ fn estimate_eta(
     speed: SpeedState,
     stage: TaskStage,
 ) -> Option<i64> {
+    if stage == TaskStage::Seeding {
+        return None;
+    }
     let total = total? as f64;
     if total <= 0.0 {
         return None;

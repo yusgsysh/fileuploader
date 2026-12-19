@@ -10,7 +10,8 @@ Laravel for Rust
    ├─ routes / handlers / validation / auth / sessions / errors
    ├─ TaskManager ──► HTTP downloader ──► bounded part channel ──► S3 multipart
    ├─ MEGA service ──► mega-get ──► isolated temp dir ──► same S3 engine
-   └─ SQLite store (tasks, settings, S3 configurations, history) + progress/SSE
+   ├─ TorrentService ──► long-lived librqbit Session ──► per-task temp dir ──► same S3 engine
+   └─ SQLite store (tasks, settings, S3 configurations, history, torrent files/selection) + progress/SSE
 ```
 
 Laravel owns the request lifecycle. Handlers validate, delegate, and return a response; domain
@@ -45,6 +46,11 @@ ORM for these partial updates would add overhead and hide the SQL that keeps pro
   metadata, 6to4, and Teredo destinations (`src/security.rs`).
 - MEGA runs only through the official `mega-get` in a per-task directory and process group; a
   completion marker lets a failed upload retry without downloading again.
+- BitTorrent uses one long-lived `librqbit` session owned by `src/services/torrent.rs` (no
+  per-task session and no separate service process). Handlers only call TaskManager; downloads
+  land in a per-task directory and are uploaded through the same S3 multipart engine. Torrent
+  tasks and file selections live in SQLite; complete downloads are marked so retries upload the
+  local files without re-downloading, and active torrent tasks are requeued on startup.
 - API errors render once through `AppError`; internal text never reaches a client.
 - S3 secrets are write-only and never logged. Temporary directories are per-task and private.
 

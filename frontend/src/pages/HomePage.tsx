@@ -101,6 +101,24 @@ export function HomePage() {
     },
   });
 
+  const createTorrent = useMutation({
+    mutationFn: api.createTorrent,
+    onSuccess: (task) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.torrents });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.system });
+      toast.success("已添加磁力任务", {
+        description: `${task.filename} · ${task.bucket}`,
+      });
+      navigate("/torrents");
+    },
+    onError: (error) => {
+      toast.error("添加磁力任务失败", {
+        description: error instanceof ApiError ? error.message : "请求失败，请稍后再试",
+      });
+    },
+  });
+
   const update = <K extends keyof HomeForm>(key: K, value: HomeForm[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
   };
@@ -120,6 +138,17 @@ export function HomePage() {
       return;
     }
     const url = form.url.trim();
+    if (detected === "torrent") {
+      createTorrent.mutate({
+        url,
+        s3_config_id: form.s3_config_id,
+        bucket: form.bucket.trim(),
+        object_key: form.object_key.trim() || undefined,
+        filename: form.filename.trim() || undefined,
+        allow_overwrite: form.allow_overwrite,
+      });
+      return;
+    }
     const input: CreateTaskInput = {
       url:
         detected === "mega" && form.mega_password
@@ -160,7 +189,7 @@ export function HomePage() {
               <Input
                 value={form.url}
                 onChange={(event) => update("url", event.target.value)}
-                placeholder="https://example.com/archive.zip 或 https://mega.nz/file/..."
+                placeholder="https://example.com/archive.zip、https://mega.nz/file/… 或 magnet:?xt=..."
                 className="h-12 pl-10 text-base sm:pr-24 sm:text-sm"
                 autoFocus
                 spellCheck={false}
@@ -349,16 +378,16 @@ export function HomePage() {
             <Button
               type="submit"
               size="lg"
-              disabled={create.isPending || !form.url.trim() || !configs?.length}
+              disabled={create.isPending || createTorrent.isPending || !form.url.trim() || !configs?.length}
               className="w-full sm:w-auto sm:min-w-[180px]"
             >
-              {create.isPending ? (
+              {create.isPending || createTorrent.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ArrowUpFromLine className="h-4 w-4" />
               )}
-              {create.isPending ? "正在启动…" : "开始传输"}
-              {!create.isPending ? <ArrowRight className="h-4 w-4" /> : null}
+              {create.isPending || createTorrent.isPending ? "正在启动…" : "开始传输"}
+              {!create.isPending && !createTorrent.isPending ? <ArrowRight className="h-4 w-4" /> : null}
             </Button>
           </div>
         </form>

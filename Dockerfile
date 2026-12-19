@@ -67,7 +67,7 @@ RUN apt-get update \
 
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /app/data /app/tmp/mega /app/public /app/storage/app /app/storage/logs /app/data/mega-home \
+    && mkdir -p /app/data /app/tmp/mega /app/tmp/torrent /app/public /app/storage/app /app/storage/logs /app/data/mega-home \
     && chown -R app:app /app
 
 WORKDIR /app
@@ -93,6 +93,9 @@ ENV APP_ENV=production \
     MEGA_HOME=/app/data/mega-home \
     MEGA_TEMP_DIR=/app/tmp/mega \
     MEGA_AUTO_START_SERVER=true \
+    TORRENT_TEMP_DIR=/app/tmp/torrent \
+    TORRENT_LISTEN_PORT=6881 \
+    TORRENT_DHT_PORT=6881 \
     RUN_MIGRATIONS=true \
     RUST_LOG=info,aws_config=warn,aws_smithy_runtime=warn,hyper=warn \
     MIMALLOC_ARENA_EAGER_COMMIT=0
@@ -103,12 +106,12 @@ ENV APP_ENV=production \
 # that load throughput does not regress. See docs/performance-benchmark.md.
 
 LABEL org.opencontainers.image.title="FileUploader" \
-      org.opencontainers.image.description="Self-hosted streaming HTTP/MEGA downloader with S3 multipart upload, built with Laravel for Rust" \
+      org.opencontainers.image.description="Self-hosted streaming HTTP/MEGA/BitTorrent downloader with S3 multipart upload, built with Laravel for Rust" \
       org.opencontainers.image.source="https://github.com/yusgsysh/fileuploader" \
       org.opencontainers.image.licenses=MIT
 
 USER app
-EXPOSE 8080
+EXPOSE 8080 6881/tcp 6881/udp
 
 HEALTHCHECK --interval=20s --timeout=5s --start-period=25s --retries=5 \
     CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1

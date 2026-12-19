@@ -35,6 +35,15 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
 | `DELETE` | `/api/tasks/{id}` | yes | Delete; abort an in-flight multipart upload, remove temp files; `204` |
 | `POST` | `/api/tasks/{id}/cancel` | yes | Request cancellation |
 | `POST` | `/api/tasks/{id}/retry` | yes | Requeue a failed/cancelled task |
+| `GET` | `/api/torrents` | yes | Newest first; BitTorrent tasks with file-selection counts |
+| `POST` | `/api/torrents` | yes | Add a Magnet URI task; `201` with the torrent task DTO |
+| `GET` | `/api/torrents/{id}` | yes | Torrent task DTO plus `files[]` and `history[]` |
+| `POST` | `/api/torrents/{id}/pause` | yes | Pause a downloading torrent |
+| `POST` | `/api/torrents/{id}/resume` | yes | Resume a paused torrent |
+| `POST` | `/api/torrents/{id}/cancel` | yes | Request cancellation |
+| `DELETE` | `/api/torrents/{id}` | yes | Delete a torrent task and its temp files; `204` |
+| `GET` | `/api/torrents/{id}/files` | yes | Torrent file list with sizes and selection flags |
+| `PUT` | `/api/torrents/{id}/files` | yes | Update file selection with `{"files":[0,2]}` |
 | `GET` | `/api/events` | yes | Server-sent events |
 | `GET` | `/api/settings` | yes | Full transfer settings |
 | `PUT` | `/api/settings` | yes | Validate and persist settings |
@@ -63,6 +72,14 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
   attachment filename. `public` builds a permanent URL from the S3 configuration's
   `public_base_url` and returns no `expires_at`. Multi-object (MEGA folder) tasks have no single
   presigned link; `public` returns the prefix URL.
+- `POST /api/torrents` accepts `url` (a `magnet:?xt=urn:btih:...` URI), `s3_config_id`, `bucket`,
+  `object_key`, `filename`, `allow_overwrite`, `paused`, and optional `selected_files` indices.
+  Metadata resolution and downloading run in the background; poll `GET /api/torrents/{id}` or
+  `GET /api/torrents/{id}/files` until files appear. Torrent tasks are also regular task rows,
+  so they appear in `GET /api/tasks`, stream through `/api/events`, and use
+  `POST /api/tasks/{id}/retry` after failure.
+- `PUT /api/torrents/{id}/files` replaces the selection with non-empty file indices and returns
+  the updated file list. Selection is rejected once uploading has started.
 - `POST /api/s3/test` accepts `{"config_id":"default"}` or `{"config":{"...full configuration..."}}`.
 - `GET /api/system/status` includes the runtime limits and MEGA temporary-directory usage;
   `GET /api/system/mega/status` includes a human-readable message.

@@ -2,7 +2,9 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::{auth, events, frontend, s3_configs, settings, system, tasks};
+use crate::http::handlers::{
+    auth, events, frontend, s3_configs, settings, system, tasks, torrents,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", frontend::index);
@@ -22,6 +24,16 @@ pub fn routes(route: &mut Router) {
         route.delete("/api/tasks/{id}", tasks::destroy);
         route.post("/api/tasks/{id}/cancel", tasks::cancel);
         route.post("/api/tasks/{id}/retry", tasks::retry);
+
+        route.get("/api/torrents", torrents::index);
+        route.post("/api/torrents", torrents::store);
+        route.get("/api/torrents/{id}", torrents::show);
+        route.delete("/api/torrents/{id}", torrents::destroy);
+        route.post("/api/torrents/{id}/pause", torrents::pause);
+        route.post("/api/torrents/{id}/resume", torrents::resume);
+        route.post("/api/torrents/{id}/cancel", torrents::cancel);
+        route.get("/api/torrents/{id}/files", torrents::files);
+        route.put("/api/torrents/{id}/files", torrents::update_files);
 
         route.get("/api/events", events::index);
 

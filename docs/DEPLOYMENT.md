@@ -19,8 +19,9 @@ docker compose logs -f fileuploader
 docker compose down
 ```
 
-`docker-compose.yml` sets production defaults and keeps the `fileuploader_data` and
-`fileuploader_mega_tmp` volumes. It passes `APP_KEY` through as empty by default; the entrypoint
+`docker-compose.yml` sets production defaults and keeps the `fileuploader_data`,
+`fileuploader_mega_tmp`, and `fileuploader_torrent_tmp` volumes. It publishes only port 8080 plus
+the configured BitTorrent TCP listen port and UDP DHT port (6881 by default). It passes `APP_KEY` through as empty by default; the entrypoint
 generates `/app/data/app.key` on first start. Set a key explicitly to share one between replicas.
 
 ## Podman and systemd
@@ -32,6 +33,8 @@ podman run -d --name fileuploader \
   --env-file .env \
   -v fileuploader-data:/app/data:U \
   -v fileuploader-mega-tmp:/app/tmp/mega:U \
+  -v fileuploader-torrent-tmp:/app/tmp/torrent:U \
+  -p 6881:6881/tcp -p 6881:6881/udp \
   fileuploader:local
 ```
 
@@ -100,6 +103,49 @@ Set `TRUSTED_PROXIES` to the proxy address (or its CIDR) so `X-Forwarded-Proto` 
 HSTS is emitted. The application sets CSP, `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a restrictive
 `Permissions-Policy`.
+
+## BitTorrent networking
+
+The BitTorrent module runs inside the same process using a persistent `librqbit` session (no
+separate service process). It needs:
+
+- **Outbound TCP** to peers and HTTP(S) trackers.
+- **Outbound UDP** to DHT bootstrap nodes and UDP trackers, plus inbound UDP on the DHT port if
+  you want to be reachable.
+- **Inbound TCP** on `TORRENT_LISTEN_PORT` for incoming peer connections (optional but improves
+  peer availability). Keep `TORRENT_LISTEN_PORT=0` or `TORRENT_DHT_PORT=0` for an ephemeral port.
+
+Never publish all ports. In Compose/Podman, publish only the configured TCP listen and UDP DHT
+ports (the compose file maps `TORRENT_LISTEN_PORT`/`TORRENT_DHT_PORT`, default 6881). On a host
+firewall, allow just those ports, for example with UFW:
+
+```bash
+sudo ufw allow 6881/tcp
+sudo ufw allow 6881/udp
+```
+
+Most VPS and rootless Podman setups allow outbound traffic by default. If the container has an
+egress firewall, allow DNS (UDP/TCP 53), outbound TCP 443/80 and outbound UDP (including tracker
+and DHT ports). Verify from inside the container:
+
+```bash
+podman exec fileuploader getent hosts dht.transmissionbt.com
+podman exec fileuploader curl -I https://<s3-endpoint>
+```
+
+For rootless Podman, named volumes with `:U` are required; the torrent temp volume is
+`fileuploader-torrent-tmp` mounted at `/app/tmp/torrent` (or `TORRENT_TEMP_DIR`). After a
+successful S3 upload the local files are removed when `TORRENT_CLEANUP_AFTER_UPLOAD=true`; failed
+uploads keep them for retry and deleted/cancelled tasks are cleaned up. Reuse the same temp volume
+across restarts so incomplete torrents and retryable uploads survive.
+
+DHT/peer settings, speed limits, metadata timeout, task concurrency, the custom seeding share
+ratio (`TORRENT_SHARE_RATIO`; 0 uploads as soon as the download finishes) and seeding timeout
+(`TORRENT_SEED_TIMEOUT_SECS`) are configured with the `TORRENT_*` variables in `.env.example`
+(also exposed in Settings). When a non-zero share ratio is set, the torrent keeps seeding after
+download completes until `uploaded_bytes / downloaded_bytes` reaches the target (or the seeding
+timeout expires), then stops automatically and enters the S3 upload flow. Port changes take effect
+after restarting the service.
 
 ## S3 / Cloudflare R2
 
@@ -176,6 +222,7 @@ memory budget still clamps the effective concurrency.
 | Egress | `docker exec fileuploader curl -I https://<host>` |
 | S3 credentials | UI **Settings → S3 → Test** |
 | MEGA | `/api/system/mega/status` or the UI test |
+| BitTorrent peers | check outbound TCP/UDP egress and published `TORRENT_LISTEN_PORT`/`TORRENT_DHT_PORT`; review `/api/torrents/{id}` |
 | Logs | `docker compose logs -f fileuploader` |
 
 Application logs never include access keys, secret keys, signed requests, or MEGA share keys.

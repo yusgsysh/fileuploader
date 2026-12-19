@@ -6,6 +6,10 @@ services:
     restart: unless-stopped
     ports:
       - "${APP_PORT:-8080}:8080"
+      # Only the configured BitTorrent peer/DHT ports are published; keep them
+      # narrow and do not expose every inbound port.
+      - "${TORRENT_LISTEN_PORT:-6881}:${TORRENT_LISTEN_PORT:-6881}/tcp"
+      - "${TORRENT_DHT_PORT:-6881}:${TORRENT_DHT_PORT:-6881}/udp"
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
@@ -67,9 +71,22 @@ services:
       MEGA_RETENTION_SECS: ${MEGA_RETENTION_SECS:-86400}
       MEGA_MAX_DOWNLOADS: ${MEGA_MAX_DOWNLOADS:-1}
       MEGA_DOWNLOAD_TIMEOUT_SECS: ${MEGA_DOWNLOAD_TIMEOUT_SECS:-21600}
+
+      TORRENT_TEMP_DIR: /app/tmp/torrent
+      TORRENT_CLEANUP_AFTER_UPLOAD: ${TORRENT_CLEANUP_AFTER_UPLOAD:-true}
+      TORRENT_MAX_TASKS: ${TORRENT_MAX_TASKS:-1}
+      TORRENT_PEER_LIMIT: ${TORRENT_PEER_LIMIT:-50}
+      TORRENT_DOWNLOAD_BPS: ${TORRENT_DOWNLOAD_BPS:-0}
+      TORRENT_UPLOAD_BPS: ${TORRENT_UPLOAD_BPS:-0}
+      TORRENT_LISTEN_PORT: ${TORRENT_LISTEN_PORT:-6881}
+      TORRENT_DHT_PORT: ${TORRENT_DHT_PORT:-6881}
+      TORRENT_METADATA_TIMEOUT_SECS: ${TORRENT_METADATA_TIMEOUT_SECS:-600}
+      TORRENT_SHARE_RATIO: ${TORRENT_SHARE_RATIO:-0}
+      TORRENT_SEED_TIMEOUT_SECS: ${TORRENT_SEED_TIMEOUT_SECS:-3600}
     volumes:
       - fileuploader_data:/app/data
       - fileuploader_mega_tmp:/app/tmp/mega
+      - fileuploader_torrent_tmp:/app/tmp/torrent
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 20s
@@ -92,3 +109,4 @@ services:
 volumes:
   fileuploader_data:
   fileuploader_mega_tmp:
+  fileuploader_torrent_tmp:

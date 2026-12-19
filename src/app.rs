@@ -14,6 +14,7 @@ use crate::{
     routes,
     services::{
         mega::MegaService, s3::S3Service, settings::SettingsState, task_manager::TaskManager,
+        torrent::TorrentService,
     },
 };
 
@@ -122,15 +123,25 @@ pub fn configure() -> ApplicationBuilder {
 
             app.singleton::<S3Service, _, _>(async |_app| Ok(S3Service::new()));
             app.singleton::<MegaService, _, _>(async |_app| Ok(MegaService::new()));
+            app.singleton::<TorrentService, _, _>(async |_app| Ok(TorrentService::new()));
 
             app.singleton::<TaskManager, _, _>(async |app| {
                 let store = app.resolve::<Store>().await?;
                 let settings = app.resolve::<SettingsState>().await?;
                 let s3 = app.resolve::<S3Service>().await?;
                 let mega = app.resolve::<MegaService>().await?;
+                let torrent = app.resolve::<TorrentService>().await?;
                 let (events, _) = tokio::sync::broadcast::channel(2048);
 
-                Ok(TaskManager::new((*store).clone(), settings.handle(), s3, mega, events).await)
+                Ok(TaskManager::new(
+                    (*store).clone(),
+                    settings.handle(),
+                    s3,
+                    mega,
+                    torrent,
+                    events,
+                )
+                .await)
             });
         })
         .booted(async |app| {
@@ -172,6 +183,7 @@ async fn cancel_background_tasks(manager: Inject<TaskManager>) -> laravel::Resul
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    manager.shutdown().await;
 
     Ok(())
 }

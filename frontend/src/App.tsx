@@ -6,6 +6,7 @@ import { Logo } from "@/components/Logo";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { HomePage } from "@/pages/HomePage";
 import { TasksPage } from "@/pages/TasksPage";
+import { TorrentsPage } from "@/pages/TorrentsPage";
 import { TaskDetailPage } from "@/pages/TaskDetailPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { LoginPage } from "@/pages/LoginPage";
@@ -53,6 +54,7 @@ function AuthGate() {
         <Route index element={<HomePage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/tasks/:id" element={<TaskDetailPage />} />
+        <Route path="/torrents" element={<TorrentsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

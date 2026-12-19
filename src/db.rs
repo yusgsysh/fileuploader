@@ -8,6 +8,7 @@ use std::{str::FromStr, time::Duration};
 
 use crate::models::{
     AppSettings, AuthAccount, S3ConfigRecord, TaskHistoryItem, TaskRecord, TaskStatus,
+    TorrentFileRecord, TorrentTaskRecord,
 };
 
 #[derive(Clone)]
@@ -161,6 +162,62 @@ impl From<TaskRow> for TaskRecord {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct TorrentTaskRow {
+    task_id: String,
+    info_hash: Option<String>,
+    torrent_name: Option<String>,
+    torrent_id: Option<i64>,
+    paused: i64,
+    metadata_resolved: i64,
+    total_bytes: i64,
+    selected_bytes: i64,
+    requested_files_json: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl From<TorrentTaskRow> for TorrentTaskRecord {
+    fn from(row: TorrentTaskRow) -> Self {
+        Self {
+            task_id: row.task_id,
+            info_hash: row.info_hash,
+            torrent_name: row.torrent_name,
+            torrent_id: row.torrent_id,
+            paused: row.paused != 0,
+            metadata_resolved: row.metadata_resolved != 0,
+            total_bytes: row.total_bytes,
+            selected_bytes: row.selected_bytes,
+            requested_files_json: row.requested_files_json,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, FromRow)]
+struct TorrentFileRow {
+    task_id: String,
+    file_index: i64,
+    path: String,
+    size: i64,
+    content_type: Option<String>,
+    selected: i64,
+}
+
+impl From<TorrentFileRow> for TorrentFileRecord {
+    fn from(row: TorrentFileRow) -> Self {
+        Self {
+            task_id: row.task_id,
+            file_index: row.file_index,
+            path: row.path,
+            size: row.size,
+            content_type: row.content_type,
+            selected: row.selected != 0,
+        }
+    }
+}
+
 const TASK_COLUMNS: &str = r#"
     id, url, source_type, resolved_source, s3_config_id, bucket, object_key,
     filename, resolved_filename, content_type, total_bytes, downloaded_bytes,
@@ -308,6 +365,33 @@ impl Store {
             "CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)",
             "CREATE INDEX IF NOT EXISTS idx_tasks_pending_upload ON tasks(s3_upload_id) WHERE s3_upload_id IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_history_task ON task_history(task_id, attempt)",
+            r#"
+            CREATE TABLE IF NOT EXISTS torrent_tasks (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                info_hash TEXT,
+                torrent_name TEXT,
+                torrent_id INTEGER,
+                paused INTEGER NOT NULL DEFAULT 0,
+                metadata_resolved INTEGER NOT NULL DEFAULT 0,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                selected_bytes INTEGER NOT NULL DEFAULT 0,
+                requested_files_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            "#,
+            r#"
+            CREATE TABLE IF NOT EXISTS torrent_files (
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                file_index INTEGER NOT NULL,
+                path TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                content_type TEXT,
+                selected INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (task_id, file_index)
+            )
+            "#,
+            "CREATE INDEX IF NOT EXISTS idx_torrent_files_task ON torrent_files(task_id, file_index)",
         ];
         for sql in statements {
             sqlx::query(sql).execute(&self.pool).await?;
@@ -947,6 +1031,202 @@ impl Store {
         };
         self.insert_s3_config(&cfg).await?;
         tracing::info!(config_id = %cfg.id, "seeded default S3 configuration from environment");
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // BitTorrent tasks and files
+    // -----------------------------------------------------------------------
+
+    pub async fn insert_torrent_task(&self, task: &TorrentTaskRecord) -> Result<()> {
+        sqlx::query(
+            r#"INSERT INTO torrent_tasks
+               (task_id, info_hash, torrent_name, torrent_id, paused, metadata_resolved,
+                total_bytes, selected_bytes, requested_files_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+        )
+        .bind(&task.task_id)
+        .bind(&task.info_hash)
+        .bind(&task.torrent_name)
+        .bind(task.torrent_id)
+        .bind(task.paused as i64)
+        .bind(task.metadata_resolved as i64)
+        .bind(task.total_bytes)
+        .bind(task.selected_bytes)
+        .bind(&task.requested_files_json)
+        .bind(&task.created_at)
+        .bind(&task.updated_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn get_torrent_task(&self, task_id: &str) -> Result<Option<TorrentTaskRecord>> {
+        let row = sqlx::query_as::<_, TorrentTaskRow>(
+            "SELECT task_id, info_hash, torrent_name, torrent_id, paused, metadata_resolved,
+                    total_bytes, selected_bytes, requested_files_json, created_at, updated_at
+             FROM torrent_tasks WHERE task_id = ?",
+        )
+        .bind(task_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(Into::into))
+    }
+
+    pub async fn list_torrent_tasks(&self, limit: i64) -> Result<Vec<TaskRecord>> {
+        let sql = format!(
+            "SELECT {TASK_COLUMNS} FROM tasks WHERE resolved_source = 'torrent'
+             ORDER BY created_at DESC LIMIT ?"
+        );
+        let rows = sqlx::query_as::<_, TaskRow>(sqlx::AssertSqlSafe(sql))
+            .bind(limit.clamp(1, 1000))
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn update_torrent_metadata(
+        &self,
+        task_id: &str,
+        info_hash: &str,
+        torrent_name: Option<&str>,
+        torrent_id: i64,
+        total_bytes: i64,
+        selected_bytes: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET info_hash = ?, torrent_name = ?, torrent_id = ?,
+             metadata_resolved = 1, total_bytes = ?, selected_bytes = ?, updated_at = ?
+             WHERE task_id = ?",
+        )
+        .bind(info_hash)
+        .bind(torrent_name)
+        .bind(torrent_id)
+        .bind(total_bytes)
+        .bind(selected_bytes)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn update_torrent_paused(&self, task_id: &str, paused: bool) -> Result<()> {
+        sqlx::query("UPDATE torrent_tasks SET paused = ?, updated_at = ? WHERE task_id = ?")
+            .bind(paused as i64)
+            .bind(now())
+            .bind(task_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn update_torrent_requested_files(
+        &self,
+        task_id: &str,
+        requested_files_json: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET requested_files_json = ?, updated_at = ? WHERE task_id = ?",
+        )
+        .bind(requested_files_json)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_torrent_files(&self, task_id: &str) -> Result<Vec<TorrentFileRecord>> {
+        let rows = sqlx::query_as::<_, TorrentFileRow>(
+            "SELECT task_id, file_index, path, size, content_type, selected
+             FROM torrent_files WHERE task_id = ? ORDER BY file_index ASC",
+        )
+        .bind(task_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn upsert_torrent_files(&self, files: &[TorrentFileRecord]) -> Result<()> {
+        for file in files {
+            sqlx::query(
+                r#"INSERT INTO torrent_files
+                   (task_id, file_index, path, size, content_type, selected)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(task_id, file_index) DO UPDATE SET
+                     path = excluded.path,
+                     size = excluded.size,
+                     content_type = excluded.content_type"#,
+            )
+            .bind(&file.task_id)
+            .bind(file.file_index)
+            .bind(&file.path)
+            .bind(file.size)
+            .bind(&file.content_type)
+            .bind(file.selected as i64)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Persist a file selection and return the total size of the selected files.
+    pub async fn set_torrent_file_selection(
+        &self,
+        task_id: &str,
+        selected_indices: &[usize],
+    ) -> Result<i64> {
+        let files = self.list_torrent_files(task_id).await?;
+        let mut selected_bytes = 0i64;
+        for file in &files {
+            let selected =
+                file.file_index >= 0 && selected_indices.contains(&(file.file_index as usize));
+            if selected {
+                selected_bytes = selected_bytes.saturating_add(file.size);
+            }
+            sqlx::query(
+                "UPDATE torrent_files SET selected = ? WHERE task_id = ? AND file_index = ?",
+            )
+            .bind(selected as i64)
+            .bind(task_id)
+            .bind(file.file_index)
+            .execute(&self.pool)
+            .await?;
+        }
+        let timestamp = now();
+        sqlx::query(
+            "UPDATE torrent_tasks SET selected_bytes = ?, requested_files_json = ?, updated_at = ?
+             WHERE task_id = ?",
+        )
+        .bind(selected_bytes)
+        .bind(serde_json::to_string(selected_indices).unwrap_or_else(|_| "[]".into()))
+        .bind(&timestamp)
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        sqlx::query("UPDATE tasks SET total_bytes = ?, updated_at = ? WHERE id = ?")
+            .bind(selected_bytes)
+            .bind(&timestamp)
+            .bind(task_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(selected_bytes)
+    }
+
+    pub async fn update_torrent_selected_bytes(
+        &self,
+        task_id: &str,
+        selected_bytes: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE torrent_tasks SET selected_bytes = ?, updated_at = ? WHERE task_id = ?",
+        )
+        .bind(selected_bytes)
+        .bind(now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

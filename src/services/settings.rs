@@ -26,6 +26,7 @@ impl SettingsState {
 
         create_private_dir(Path::new(&settings.mega_home))?;
         create_private_dir(Path::new(&settings.mega_temp_dir))?;
+        create_private_dir(Path::new(&settings.torrent_temp_dir))?;
 
         Ok(Self {
             inner: Arc::new(RwLock::new(settings)),

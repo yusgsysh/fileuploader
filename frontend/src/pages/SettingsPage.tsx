@@ -11,6 +11,7 @@ import {
   HardDrive,
   KeyRound,
   Loader2,
+  Magnet,
   Pencil,
   Plus,
   RefreshCw,
@@ -39,7 +40,7 @@ import { Badge, Switch } from "@/components/ui/primitives";
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
-type Tab = "transfer" | "mega" | "s3" | "account";
+type Tab = "transfer" | "mega" | "torrent" | "s3" | "account";
 
 export function SettingsPage() {
   const [tab, setTab] = useState<Tab>("transfer");
@@ -55,6 +56,7 @@ export function SettingsPage() {
           [
             ["transfer", "传输引擎", Gauge],
             ["mega", "MEGA / MEGAcmd", Cloud],
+            ["torrent", "BitTorrent", Magnet],
             ["s3", "S3 与 R2", Database],
             ["account", "账号", UserRound],
           ] as const
@@ -77,6 +79,7 @@ export function SettingsPage() {
 
       {tab === "transfer" ? <TransferSettings state={settingsState} /> : null}
       {tab === "mega" ? <MegaSettings state={settingsState} /> : null}
+      {tab === "torrent" ? <TorrentSettings state={settingsState} /> : null}
       {tab === "s3" ? <S3Settings /> : null}
       {tab === "account" ? <AccountSettings /> : null}
     </div>
@@ -495,6 +498,115 @@ function MegaSettings({ state }: { state: SettingsState }) {
         </div>
 
       </aside>
+    </div>
+  );
+}
+
+function TorrentSettings({ state }: { state: SettingsState }) {
+  const { settings, update, isLoading } = state;
+  if (isLoading || !settings) return <SettingsSkeleton />;
+
+  return (
+    <div className="space-y-5">
+      <SettingsSection icon={Magnet} title="BitTorrent 网络与并发">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumberField
+            label="最大并发任务数"
+            value={settings.torrent_max_tasks}
+            min={1}
+            max={16}
+            onChange={(value) => update("torrent_max_tasks", value)}
+          />
+          <NumberField
+            label="每个任务最大 Peer 数（0 为不限）"
+            value={settings.torrent_peer_limit}
+            min={0}
+            max={1000}
+            onChange={(value) => update("torrent_peer_limit", value)}
+          />
+          <NumberField
+            label="Peer TCP 监听端口（0 为随机）"
+            value={settings.torrent_listen_port}
+            min={0}
+            max={65535}
+            onChange={(value) => update("torrent_listen_port", value)}
+          />
+          <NumberField
+            label="DHT UDP 端口（0 为随机）"
+            value={settings.torrent_dht_port}
+            min={0}
+            max={65535}
+            onChange={(value) => update("torrent_dht_port", value)}
+          />
+          <NumberField
+            label="元数据超时"
+            suffix="秒"
+            value={settings.torrent_metadata_timeout_secs}
+            min={30}
+            max={86400}
+            onChange={(value) => update("torrent_metadata_timeout_secs", value)}
+          />
+          <NumberField
+            label="共享率目标（0 为下载完成后立即停止做种）"
+            suffix="倍"
+            value={settings.torrent_share_ratio}
+            min={0}
+            max={100}
+            step={0.1}
+            onChange={(value) => update("torrent_share_ratio", value)}
+          />
+          <NumberField
+            label="最长做种时间（0 使用任务超时）"
+            suffix="秒"
+            value={settings.torrent_seed_timeout_secs}
+            min={0}
+            max={604800}
+            step={60}
+            onChange={(value) => update("torrent_seed_timeout_secs", value)}
+          />
+        </div>
+      </SettingsSection>
+
+      <SettingsSection icon={HardDrive} title="BitTorrent 速度与临时文件">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumberField
+            label="下载限速（0 为不限）"
+            suffix="KiB/s"
+            value={settings.torrent_download_bps / 1024}
+            min={0}
+            max={4194303}
+            onChange={(value) => update("torrent_download_bps", Math.round(value * 1024))}
+          />
+          <NumberField
+            label="上传限速（0 为不限）"
+            suffix="KiB/s"
+            value={settings.torrent_upload_bps / 1024}
+            min={0}
+            max={4194303}
+            onChange={(value) => update("torrent_upload_bps", Math.round(value * 1024))}
+          />
+          <Field label="BitTorrent 临时下载目录" className="sm:col-span-2">
+            <Input
+              value={settings.torrent_temp_dir}
+              onChange={(event) => update("torrent_temp_dir", event.target.value)}
+              spellCheck={false}
+            />
+          </Field>
+        </div>
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="min-w-0 text-xs font-medium text-slate-800">
+            上传成功后清理本地临时文件
+          </div>
+          <Switch
+            checked={settings.torrent_cleanup_after_upload}
+            onCheckedChange={(value) => update("torrent_cleanup_after_upload", value)}
+            label="上传成功后清理本地临时文件"
+          />
+        </div>
+        <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+          监听端口与 DHT 端口在服务重启后生效；上传成功但未开启清理，或上传失败时，临时文件会保留用于重试。
+        </p>
+      </SettingsSection>
     </div>
   );
 }

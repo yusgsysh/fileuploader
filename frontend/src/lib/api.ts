@@ -3,6 +3,7 @@ import type {
   AuthStatus,
   BucketInfo,
   CreateTaskInput,
+  CreateTorrentInput,
   DownloadLink,
   DownloadMode,
   MegaStatus,
@@ -13,6 +14,9 @@ import type {
   SystemStatus,
   Task,
   TaskDetail,
+  TorrentDetail,
+  TorrentFile,
+  TorrentTask,
 } from "@/types";
 
 const API_BASE = "/api";
@@ -101,6 +105,28 @@ export const api = {
     request<Task>(`/tasks/${id}/retry`, { method: "POST" }),
   deleteTask: (id: string) =>
     request<void>(`/tasks/${id}`, { method: "DELETE" }),
+  listTorrents: (limit = 200) => request<TorrentTask[]>(`/torrents?limit=${limit}`),
+  getTorrent: (id: string) => request<TorrentDetail>(`/torrents/${id}`),
+  createTorrent: (input: CreateTorrentInput) =>
+    request<TorrentTask>("/torrents", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  pauseTorrent: (id: string) =>
+    request<TorrentTask>(`/torrents/${id}/pause`, { method: "POST" }),
+  resumeTorrent: (id: string) =>
+    request<TorrentTask>(`/torrents/${id}/resume`, { method: "POST" }),
+  cancelTorrent: (id: string) =>
+    request<TorrentTask>(`/torrents/${id}/cancel`, { method: "POST" }),
+  deleteTorrent: (id: string) =>
+    request<void>(`/torrents/${id}`, { method: "DELETE" }),
+  getTorrentFiles: (id: string) =>
+    request<TorrentFile[]>(`/torrents/${id}/files`),
+  updateTorrentFiles: (id: string, files: number[]) =>
+    request<TorrentFile[]>(`/torrents/${id}/files`, {
+      method: "PUT",
+      body: JSON.stringify({ files }),
+    }),
   getDownloadLink: (id: string, mode: DownloadMode = "presign", expires = 3600) =>
     request<DownloadLink>(
       `/tasks/${id}/download?mode=${mode}&expires=${Math.max(60, expires)}`,
@@ -149,6 +175,8 @@ export const queryKeys = {
   auth: ["auth"] as const,
   tasks: ["tasks"] as const,
   task: (id: string) => ["task", id] as const,
+  torrents: ["torrents"] as const,
+  torrent: (id: string) => ["torrent", id] as const,
   settings: ["settings"] as const,
   s3Configs: ["s3-configs"] as const,
   system: ["system"] as const,

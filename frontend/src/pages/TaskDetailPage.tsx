@@ -14,6 +14,7 @@ import {
   FileWarning,
   HardDrive,
   History,
+  Magnet,
   Layers3,
   Loader2,
   RefreshCw,
@@ -305,6 +306,47 @@ export function TaskDetailPage() {
               <SpeedChart samples={samples} />
             </div>
           </section>
+
+          {task.progress.torrent ? (
+            <section className="panel p-4 sm:p-6">
+              <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Magnet className="h-4 w-4 text-amber-700" />
+                BitTorrent 下载
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Info label="InfoHash" value={task.progress.torrent.info_hash ?? "—"} mono />
+                <Info label="状态" value={task.progress.torrent.state} />
+                <Info label="Peer 数量" value={String(task.progress.torrent.peers)} />
+                <Info label="做种 Peer" value={String(task.progress.torrent.seeders)} />
+                <Info
+                  label="BT 下载速度"
+                  value={formatSpeed(task.progress.torrent.download_speed_bps)}
+                />
+                <Info
+                  label="BT 上传速度"
+                  value={formatSpeed(task.progress.torrent.upload_speed_bps)}
+                />
+                <Info
+                  label="共享率"
+                  value={
+                    task.progress.torrent.share_ratio_target > 0
+                      ? `${task.progress.torrent.share_ratio.toFixed(2)} / ${task.progress.torrent.share_ratio_target.toFixed(2)}`
+                      : task.progress.torrent.share_ratio.toFixed(2)
+                  }
+                />
+                <Info
+                  label="文件选择"
+                  value={`${task.progress.torrent.selected_files} / ${task.progress.torrent.total_files}`}
+                />
+                <Info
+                  label="已下载"
+                  value={`${formatBytes(task.progress.torrent.downloaded_bytes)} / ${formatBytes(
+                    task.progress.torrent.selected_bytes || task.progress.torrent.total_bytes,
+                  )}`}
+                />
+              </div>
+            </section>
+          ) : null}
 
           {task.progress.mega ? (
             <section className="panel p-4 sm:p-6">

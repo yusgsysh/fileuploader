@@ -1,9 +1,10 @@
-export type SourceType = "auto" | "http" | "mega";
-export type ResolvedSource = "http" | "mega";
+export type SourceType = "auto" | "http" | "mega" | "torrent";
+export type ResolvedSource = "http" | "mega" | "torrent";
 export type TaskStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 export type TaskStage =
   | "pending"
   | "downloading"
+  | "seeding"
   | "preparing_upload"
   | "uploading"
   | "finalizing"
@@ -28,6 +29,25 @@ export interface MegaProgress {
   percentage?: number | null;
 }
 
+export interface TorrentProgress {
+  info_hash?: string | null;
+  state: string;
+  peers: number;
+  seeders: number;
+  download_speed_bps: number;
+  upload_speed_bps: number;
+  downloaded_bytes: number;
+  uploaded_bytes: number;
+  total_bytes: number;
+  selected_bytes: number;
+  total_files: number;
+  selected_files: number;
+  metadata_resolved: boolean;
+  paused: boolean;
+  share_ratio: number;
+  share_ratio_target: number;
+}
+
 export interface Progress {
   download_speed_bps: number;
   upload_speed_bps: number;
@@ -39,6 +59,7 @@ export interface Progress {
   parts_total?: number | null;
   parts: PartInfo[];
   mega?: MegaProgress | null;
+  torrent?: TorrentProgress | null;
 }
 
 export interface Task {
@@ -87,6 +108,41 @@ export interface TaskDetail extends Task {
   history: TaskHistoryItem[];
 }
 
+export interface TorrentFile {
+  index: number;
+  path: string;
+  size: number;
+  content_type?: string | null;
+  selected: boolean;
+}
+
+export interface TorrentTask extends Task {
+  info_hash?: string | null;
+  torrent_name?: string | null;
+  paused: boolean;
+  metadata_resolved: boolean;
+  total_files: number;
+  selected_files: number;
+  torrent_total_bytes: number;
+  selected_bytes: number;
+}
+
+export interface TorrentDetail extends TorrentTask {
+  files: TorrentFile[];
+  history: TaskHistoryItem[];
+}
+
+export interface CreateTorrentInput {
+  url: string;
+  s3_config_id?: string;
+  bucket?: string;
+  object_key?: string;
+  filename?: string;
+  allow_overwrite?: boolean;
+  paused?: boolean;
+  selected_files?: number[];
+}
+
 export interface CreateTaskInput {
   url: string;
   source_type: SourceType;
@@ -127,6 +183,17 @@ export interface AppSettings {
   mega_max_downloads: number;
   mega_auto_start_server: boolean;
   mega_download_timeout_secs: number;
+  torrent_temp_dir: string;
+  torrent_cleanup_after_upload: boolean;
+  torrent_max_tasks: number;
+  torrent_peer_limit: number;
+  torrent_download_bps: number;
+  torrent_upload_bps: number;
+  torrent_listen_port: number;
+  torrent_dht_port: number;
+  torrent_metadata_timeout_secs: number;
+  torrent_share_ratio: number;
+  torrent_seed_timeout_secs: number;
 }
 
 export interface S3Config {

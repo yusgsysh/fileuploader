@@ -261,7 +261,7 @@ fn sse_event_names_match_the_contract() {
 
 #[test]
 fn settings_validation_boundaries_are_enforced() {
-    let cases: [(&str, i64, i64); 14] = [
+    let cases: [(&str, i64, i64); 22] = [
         ("part_size_bytes", 5 * 1024 * 1024, 5 * 1024 * 1024 * 1024),
         ("upload_concurrency", 1, 16),
         ("http_buffer_bytes", 64 * 1024, 16 * 1024 * 1024),
@@ -276,6 +276,14 @@ fn settings_validation_boundaries_are_enforced() {
         ("mega_retention_secs", 0, 90 * 24 * 60 * 60),
         ("mega_max_downloads", 1, 16),
         ("mega_download_timeout_secs", 60, 7 * 24 * 60 * 60),
+        ("torrent_max_tasks", 1, 16),
+        ("torrent_peer_limit", 0, 1000),
+        ("torrent_download_bps", 0, 4_294_967_295),
+        ("torrent_upload_bps", 0, 4_294_967_295),
+        ("torrent_listen_port", 0, 65535),
+        ("torrent_dht_port", 0, 65535),
+        ("torrent_metadata_timeout_secs", 30, 86_400),
+        ("torrent_seed_timeout_secs", 0, 7 * 24 * 60 * 60),
     ];
 
     for (field, min, max) in cases {
@@ -306,6 +314,23 @@ fn settings_validation_boundaries_are_enforced() {
         settings.validate().is_err(),
         "negative mega_max_task_bytes must fail"
     );
+
+    for (value, should_pass) in [
+        (0.0, true),
+        (1.5, true),
+        (100.0, true),
+        (-0.1, false),
+        (100.1, false),
+    ] {
+        let mut json = serde_json::to_value(AppSettings::default()).unwrap();
+        json["torrent_share_ratio"] = serde_json::json!(value);
+        let settings: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            settings.validate().is_ok(),
+            should_pass,
+            "torrent_share_ratio={value} must validate as {should_pass}"
+        );
+    }
 }
 
 #[test]

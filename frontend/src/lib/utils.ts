@@ -82,6 +82,7 @@ export const statusLabel: Record<TaskStatus, string> = {
 export const stageLabel: Record<TaskStage, string> = {
   pending: "等待中",
   downloading: "下载中",
+  seeding: "做种中",
   preparing_upload: "准备上传",
   uploading: "上传中",
   finalizing: "正在完成",
@@ -141,8 +142,11 @@ export function hostnameOf(url: string): string {
   }
 }
 
-export function detectSource(url: string): "mega" | "http" | null {
+export function detectSource(url: string): "mega" | "http" | "torrent" | null {
   try {
+    if (url.trim().toLowerCase().startsWith("magnet:")) {
+      return "torrent";
+    }
     const parsed = new URL(url);
     if (
       [

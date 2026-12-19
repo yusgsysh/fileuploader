@@ -31,7 +31,14 @@ export function StatusBadge({ status }: { status: TaskStatus }) {
   );
 }
 
-export function SourceBadge({ source }: { source?: "http" | "mega" | null }) {
+export function SourceBadge({ source }: { source?: "http" | "mega" | "torrent" | null }) {
+  if (source === "torrent") {
+    return (
+      <Badge tone="amber" className="uppercase">
+        BT
+      </Badge>
+    );
+  }
   if (source === "mega") {
     return (
       <Badge tone="violet" className="uppercase">
