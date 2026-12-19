@@ -74,6 +74,7 @@ pub fn validate_torrent_bytes(bytes: &[u8]) -> Result<(), TorrentError> {
         .map_err(|error| TorrentError::Add(format!("invalid .torrent file: {error:#}")))
 }
 
+#[derive(Clone)]
 pub struct TorrentHandle {
     inner: Arc<ManagedTorrent>,
 }
