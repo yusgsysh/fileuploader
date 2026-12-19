@@ -363,11 +363,11 @@ impl AppSettings {
         if !(64 * 1024..=16 * 1024 * 1024).contains(&self.http_buffer_bytes) {
             return Err("HTTP buffer must be between 64 KiB and 16 MiB".into());
         }
-        if !(1..=32).contains(&self.max_pending_parts) {
-            return Err("Maximum pending parts must be between 1 and 32".into());
+        if !(1..=16).contains(&self.max_pending_parts) {
+            return Err("Maximum pending parts must be between 1 and 16".into());
         }
-        if !(1..=32).contains(&self.max_http_tasks) {
-            return Err("HTTP concurrency must be between 1 and 32".into());
+        if !(1..=16).contains(&self.max_http_tasks) {
+            return Err("HTTP concurrency must be between 1 and 16".into());
         }
         if !(1..=16).contains(&self.max_mega_tasks) {
             return Err("MEGA concurrency must be between 1 and 16".into());

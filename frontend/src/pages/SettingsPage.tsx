@@ -198,20 +198,6 @@ function TransferSettings({ state }: { state: SettingsState }) {
               onChange={(value) => update("part_size_bytes", Math.round(value * MiB))}
             />
             <NumberField
-              label="上传并发数"
-              value={settings.upload_concurrency}
-              min={1}
-              max={16}
-              onChange={(value) => update("upload_concurrency", value)}
-            />
-            <NumberField
-              label="最大待上传分片数"
-              value={settings.max_pending_parts}
-              min={1}
-              max={32}
-              onChange={(value) => update("max_pending_parts", value)}
-            />
-            <NumberField
               label="HTTP 缓冲区"
               suffix="KiB"
               value={settings.http_buffer_bytes / 1024}
@@ -225,14 +211,28 @@ function TransferSettings({ state }: { state: SettingsState }) {
 
         <SettingsSection
           icon={Gauge}
-          title="调度与容错"
+          title="并发"
         >
           <div className="grid gap-4 sm:grid-cols-2">
+            <NumberField
+              label="上传并发数"
+              value={settings.upload_concurrency}
+              min={1}
+              max={16}
+              onChange={(value) => update("upload_concurrency", value)}
+            />
+            <NumberField
+              label="最大待上传分片数"
+              value={settings.max_pending_parts}
+              min={1}
+              max={16}
+              onChange={(value) => update("max_pending_parts", value)}
+            />
             <NumberField
               label="HTTP 任务并发"
               value={settings.max_http_tasks}
               min={1}
-              max={32}
+              max={16}
               onChange={(value) => update("max_http_tasks", value)}
             />
             <NumberField
@@ -242,6 +242,28 @@ function TransferSettings({ state }: { state: SettingsState }) {
               max={16}
               onChange={(value) => update("max_mega_tasks", value)}
             />
+            <NumberField
+              label="MEGA 下载并发"
+              value={settings.mega_max_downloads}
+              min={1}
+              max={16}
+              onChange={(value) => update("mega_max_downloads", value)}
+            />
+            <NumberField
+              label="BitTorrent 最大并发任务数"
+              value={settings.torrent_max_tasks}
+              min={1}
+              max={16}
+              onChange={(value) => update("torrent_max_tasks", value)}
+            />
+          </div>
+        </SettingsSection>
+
+        <SettingsSection
+          icon={ServerCog}
+          title="调度与容错"
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
             <NumberField
               label="排队任务上限"
               value={settings.max_queued_tasks}
@@ -378,16 +400,9 @@ function MegaSettings({ state }: { state: SettingsState }) {
 
         <SettingsSection
           icon={HardDrive}
-          title="MEGA 磁盘与并发"
+          title="MEGA 磁盘"
         >
           <div className="grid gap-4 sm:grid-cols-2">
-            <NumberField
-              label="MEGA 下载并发"
-              value={settings.mega_max_downloads}
-              min={1}
-              max={16}
-              onChange={(value) => update("mega_max_downloads", value)}
-            />
             <NumberField
               label="单任务磁盘上限"
               suffix="GiB"
@@ -508,15 +523,8 @@ function TorrentSettings({ state }: { state: SettingsState }) {
 
   return (
     <div className="space-y-5">
-      <SettingsSection icon={Magnet} title="BitTorrent 网络与并发">
+      <SettingsSection icon={Magnet} title="BitTorrent 网络">
         <div className="grid gap-4 sm:grid-cols-2">
-          <NumberField
-            label="最大并发任务数"
-            value={settings.torrent_max_tasks}
-            min={1}
-            max={16}
-            onChange={(value) => update("torrent_max_tasks", value)}
-          />
           <NumberField
             label="每个任务最大 Peer 数（0 为不限）"
             value={settings.torrent_peer_limit}
