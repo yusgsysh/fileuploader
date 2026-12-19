@@ -545,6 +545,28 @@ impl ProgressHandle {
         self.inner.torrent.read().unwrap().clone()
     }
 
+    pub fn update_torrent_transfer(
+        &self,
+        share_ratio: f64,
+        uploaded_bytes: u64,
+        share_ratio_target: f64,
+        peers: u32,
+        seeders: u32,
+        download_speed_bps: f64,
+        upload_speed_bps: f64,
+    ) {
+        let mut guard = self.inner.torrent.write().unwrap();
+        if let Some(torrent) = guard.as_mut() {
+            torrent.share_ratio = share_ratio;
+            torrent.uploaded_bytes = uploaded_bytes;
+            torrent.share_ratio_target = share_ratio_target;
+            torrent.peers = peers;
+            torrent.seeders = seeders;
+            torrent.download_speed_bps = download_speed_bps;
+            torrent.upload_speed_bps = upload_speed_bps;
+        }
+    }
+
     pub fn set_torrent_metadata(
         &self,
         selected_bytes: i64,

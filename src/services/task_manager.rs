@@ -2103,78 +2103,6 @@ impl TaskManager {
                 _ = ticker.tick() => {}
             }
         }
-        let target_ratio = settings.torrent_share_ratio.max(0.0);
-        if target_ratio > 0.0 {
-            progress.set_stage(TaskStage::Seeding);
-            let seed_started = std::time::Instant::now();
-            let seed_limit = if settings.torrent_seed_timeout_secs > 0 {
-                Duration::from_secs(settings.torrent_seed_timeout_secs as u64)
-            } else {
-                timeout
-            };
-            loop {
-                if token.is_cancelled() {
-                    let _ = self.inner.torrent.remove(handle.id(), false).await;
-                    let _ = torrent::cleanup_task_dir(&task_dir).await;
-                    progress.set_torrent(None);
-                    return Err(TaskFailure::cancelled());
-                }
-                let snapshot = handle.snapshot();
-                if snapshot.state == "error" {
-                    warn!(
-                        task_id = %id,
-                        error = snapshot.error.as_deref().unwrap_or("seeding failed"),
-                        "torrent seeding stopped after an error"
-                    );
-                    break;
-                }
-                let ratio = torrent_ratio(snapshot.uploaded_bytes, snapshot.total_bytes);
-                let current = progress.torrent().unwrap_or_default();
-                progress.set_downloaded(snapshot.progress_bytes.max(snapshot.total_bytes));
-                progress.set_temp_bytes(
-                    snapshot
-                        .progress_bytes
-                        .max(snapshot.total_bytes)
-                        .min(i64::MAX as u64) as i64,
-                );
-                progress.set_torrent(Some(TorrentProgress {
-                    info_hash: Some(info_hash.clone()),
-                    state: "seeding".into(),
-                    peers: snapshot.peers,
-                    seeders: snapshot.seeders,
-                    download_speed_bps: snapshot.download_speed_bps,
-                    upload_speed_bps: snapshot.upload_speed_bps,
-                    downloaded_bytes: snapshot.progress_bytes.max(snapshot.total_bytes),
-                    uploaded_bytes: snapshot.uploaded_bytes,
-                    total_bytes: snapshot.total_bytes,
-                    selected_bytes: snapshot.total_bytes.min(i64::MAX as u64) as i64,
-                    total_files: files_to_upsert.len(),
-                    selected_files: current.selected_files.max(selected_count),
-                    metadata_resolved: true,
-                    paused: snapshot.paused,
-                    share_ratio: ratio,
-                    share_ratio_target: target_ratio,
-                }));
-                if ratio >= target_ratio {
-                    info!(task_id = %id, ratio, "BitTorrent share ratio reached");
-                    break;
-                }
-                if seed_started.elapsed() >= seed_limit {
-                    info!(task_id = %id, ratio, "BitTorrent seeding stopped after timeout");
-                    break;
-                }
-                tokio::select! {
-                    _ = token.cancelled() => {
-                        let _ = self.inner.torrent.remove(handle.id(), false).await;
-                        let _ = torrent::cleanup_task_dir(&task_dir).await;
-                        progress.set_torrent(None);
-                        return Err(TaskFailure::cancelled());
-                    }
-                    _ = ticker.tick() => {}
-                }
-            }
-        }
-        let _ = self.inner.torrent.remove(handle.id(), false).await;
         let files = self
             .inner
             .db
@@ -2215,9 +2143,77 @@ impl TaskManager {
         progress.set_downloaded(total_selected.max(0) as u64);
         progress.set_total(Some(total_selected));
         progress.set_stage(TaskStage::Uploading);
+
+        let target_ratio = settings.torrent_share_ratio.max(0.0);
+        let seeding_stop = CancellationToken::new();
+        let seeding_task = if target_ratio > 0.0 {
+            if let Some(mut current) = progress.torrent() {
+                current.state = "uploading + seeding".into();
+                current.share_ratio_target = target_ratio;
+                progress.set_torrent(Some(current));
+            }
+            let torrent_service = self.inner.torrent.clone();
+            let monitor_handle = handle.clone();
+            let monitor_progress = progress.clone();
+            let stop = seeding_stop.clone();
+            let task_cancel = token.clone();
+            let task_id = id.to_string();
+            let seed_limit = if settings.torrent_seed_timeout_secs > 0 {
+                Duration::from_secs(settings.torrent_seed_timeout_secs as u64)
+            } else {
+                timeout
+            };
+            Some(tokio::spawn(async move {
+                let seed_started = std::time::Instant::now();
+                let mut ticker = tokio::time::interval(Duration::from_millis(500));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    if stop.is_cancelled() || task_cancel.is_cancelled() {
+                        break;
+                    }
+                    let snapshot = monitor_handle.snapshot();
+                    if snapshot.state == "error" {
+                        break;
+                    }
+                    let ratio = torrent_ratio(snapshot.uploaded_bytes, snapshot.total_bytes);
+                    monitor_progress.update_torrent_transfer(
+                        ratio,
+                        snapshot.uploaded_bytes,
+                        target_ratio,
+                        snapshot.peers,
+                        snapshot.seeders,
+                        snapshot.download_speed_bps,
+                        snapshot.upload_speed_bps,
+                    );
+                    if ratio >= target_ratio {
+                        info!(task_id = %task_id, ratio, "BitTorrent share ratio reached; stopping seeding");
+                        break;
+                    }
+                    if seed_started.elapsed() >= seed_limit {
+                        info!(task_id = %task_id, ratio, "BitTorrent seeding stopped after timeout");
+                        break;
+                    }
+                    tokio::select! {
+                        _ = stop.cancelled() => break,
+                        _ = task_cancel.cancelled() => break,
+                        _ = ticker.tick() => {}
+                    }
+                }
+                let _ = torrent_service.remove(monitor_handle.id(), false).await;
+            }))
+        } else {
+            let _ = self.inner.torrent.remove(handle.id(), false).await;
+            None
+        };
+
         let result = self
             .upload_torrent_files(record, settings, progress, token, &local_files)
             .await;
+        seeding_stop.cancel();
+        if let Some(task) = seeding_task {
+            let _ = task.await;
+        }
+        let _ = self.inner.torrent.remove(handle.id(), false).await;
         if result
             .as_ref()
             .err()

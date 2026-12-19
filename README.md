@@ -97,8 +97,9 @@ download/upload stages, attempts and history are persisted in SQLite; active tor
 requeued after a server restart and completed local files are reused when an upload retry is needed.
 
 Torrent speed limits, peer limits, concurrency, listen/DHT ports, metadata timeout, a custom
-seeding share ratio (seeding stops automatically when reached), seeding timeout and post-upload
-cleanup are configurable in Settings or with the `TORRENT_*` variables documented in `.env.example`. The container needs outbound TCP (peers/trackers), UDP (DHT/UDP trackers) and DNS;
+seeding share ratio (seeding stops automatically when reached, while the S3 upload starts
+immediately after download), seeding timeout and post-upload cleanup are configurable in Settings
+or with the `TORRENT_*` variables documented in `.env.example`. The container needs outbound TCP (peers/trackers), UDP (DHT/UDP trackers) and DNS;
 publish only the configured TCP listen port and UDP DHT port when inbound peers are wanted. See
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for Podman, UFW and volume details.
 

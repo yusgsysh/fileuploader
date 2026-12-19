@@ -140,12 +140,13 @@ uploads keep them for retry and deleted/cancelled tasks are cleaned up. Reuse th
 across restarts so incomplete torrents and retryable uploads survive.
 
 DHT/peer settings, speed limits, metadata timeout, task concurrency, the custom seeding share
-ratio (`TORRENT_SHARE_RATIO`; 0 uploads as soon as the download finishes) and seeding timeout
+ratio (`TORRENT_SHARE_RATIO`; 0 stops seeding as soon as the download finishes) and seeding timeout
 (`TORRENT_SEED_TIMEOUT_SECS`) are configured with the `TORRENT_*` variables in `.env.example`
-(also exposed in Settings). When a non-zero share ratio is set, the torrent keeps seeding after
-download completes until `uploaded_bytes / downloaded_bytes` reaches the target (or the seeding
-timeout expires), then stops automatically and enters the S3 upload flow. Port changes take effect
-after restarting the service.
+(also exposed in Settings). S3 upload starts immediately after the download completes. When a
+non-zero share ratio is set, the torrent keeps seeding in parallel with the S3 upload until
+`uploaded_bytes / downloaded_bytes` reaches the target (or the seeding timeout expires), then stops
+automatically; seeding also stops when the upload/task finishes. Port changes take effect after
+restarting the service.
 
 ## S3 / Cloudflare R2
 
