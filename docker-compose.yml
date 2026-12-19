@@ -83,6 +83,7 @@ services:
       TORRENT_METADATA_TIMEOUT_SECS: ${TORRENT_METADATA_TIMEOUT_SECS:-600}
       TORRENT_SHARE_RATIO: ${TORRENT_SHARE_RATIO:-0}
       TORRENT_SEED_TIMEOUT_SECS: ${TORRENT_SEED_TIMEOUT_SECS:-3600}
+      TORRENT_TRACKER_INTERVAL_SECS: ${TORRENT_TRACKER_INTERVAL_SECS:-60}
     volumes:
       - fileuploader_data:/app/data
       - fileuploader_mega_tmp:/app/tmp/mega

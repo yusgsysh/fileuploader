@@ -141,8 +141,9 @@ across restarts so incomplete torrents and retryable uploads survive.
 
 DHT/peer settings, speed limits, metadata timeout, task concurrency, the custom seeding share
 ratio (`TORRENT_SHARE_RATIO`; 0 stops seeding as soon as the download finishes) and seeding timeout
-(`TORRENT_SEED_TIMEOUT_SECS`) are configured with the `TORRENT_*` variables in `.env.example`
-(also exposed in Settings). S3 upload starts immediately after the download completes. When a
+(`TORRENT_SEED_TIMEOUT_SECS`) and tracker re-announce interval
+(`TORRENT_TRACKER_INTERVAL_SECS`; shorter values help discover new leechers while seeding) are
+configured with the `TORRENT_*` variables in `.env.example` (also exposed in Settings). S3 upload starts immediately after the download completes. When a
 non-zero share ratio is set, the torrent keeps seeding in parallel with the S3 upload and after
 the upload completes until `uploaded_bytes / downloaded_bytes` reaches the target (or the seeding
 timeout expires); only then does the task finish and clean up its local files. With share ratio 0

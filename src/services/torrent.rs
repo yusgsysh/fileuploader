@@ -268,6 +268,8 @@ impl TorrentService {
             output_folder: Some(output_dir.to_string_lossy().into_owned()),
             ratelimits: limits_config(settings),
             peer_limit: peer_limit(settings),
+            force_tracker_interval: (settings.torrent_tracker_interval_secs > 0)
+                .then(|| Duration::from_secs(settings.torrent_tracker_interval_secs as u64)),
             ..Default::default()
         };
         let timeout_secs = settings.torrent_metadata_timeout_secs.max(30) as u64;

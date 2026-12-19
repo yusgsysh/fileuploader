@@ -214,6 +214,7 @@ pub struct AppSettings {
     pub torrent_metadata_timeout_secs: i64,
     pub torrent_share_ratio: f64,
     pub torrent_seed_timeout_secs: i64,
+    pub torrent_tracker_interval_secs: i64,
 }
 
 impl Default for AppSettings {
@@ -255,6 +256,7 @@ impl Default for AppSettings {
             torrent_metadata_timeout_secs: 600,
             torrent_share_ratio: 0.0,
             torrent_seed_timeout_secs: 3600,
+            torrent_tracker_interval_secs: 60,
         }
     }
 }
@@ -317,6 +319,10 @@ impl AppSettings {
             "TORRENT_METADATA_TIMEOUT_SECS"
         );
         env_i64!(torrent_seed_timeout_secs, "TORRENT_SEED_TIMEOUT_SECS");
+        env_i64!(
+            torrent_tracker_interval_secs,
+            "TORRENT_TRACKER_INTERVAL_SECS"
+        );
         if let Ok(v) = std::env::var("TORRENT_CLEANUP_AFTER_UPLOAD") {
             s.torrent_cleanup_after_upload = !matches!(v.as_str(), "0" | "false" | "no");
         }
@@ -438,6 +444,9 @@ impl AppSettings {
         }
         if !(0..=7 * 24 * 60 * 60).contains(&self.torrent_seed_timeout_secs) {
             return Err("BitTorrent seed timeout must be between 0 and 7 days".into());
+        }
+        if !(0..=86_400).contains(&self.torrent_tracker_interval_secs) {
+            return Err("BitTorrent tracker interval must be between 0 and 86400 seconds".into());
         }
         Ok(())
     }

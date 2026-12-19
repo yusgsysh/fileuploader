@@ -564,6 +564,15 @@ function TorrentSettings({ state }: { state: SettingsState }) {
             step={60}
             onChange={(value) => update("torrent_seed_timeout_secs", value)}
           />
+          <NumberField
+            label="Tracker 重新通告间隔（0 使用 Tracker 默认值）"
+            suffix="秒"
+            value={settings.torrent_tracker_interval_secs}
+            min={0}
+            max={86400}
+            step={10}
+            onChange={(value) => update("torrent_tracker_interval_secs", value)}
+          />
         </div>
       </SettingsSection>
 

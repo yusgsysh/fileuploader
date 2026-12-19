@@ -261,7 +261,7 @@ fn sse_event_names_match_the_contract() {
 
 #[test]
 fn settings_validation_boundaries_are_enforced() {
-    let cases: [(&str, i64, i64); 22] = [
+    let cases: [(&str, i64, i64); 23] = [
         ("part_size_bytes", 5 * 1024 * 1024, 5 * 1024 * 1024 * 1024),
         ("upload_concurrency", 1, 16),
         ("http_buffer_bytes", 64 * 1024, 16 * 1024 * 1024),
@@ -284,6 +284,7 @@ fn settings_validation_boundaries_are_enforced() {
         ("torrent_dht_port", 0, 65535),
         ("torrent_metadata_timeout_secs", 30, 86_400),
         ("torrent_seed_timeout_secs", 0, 7 * 24 * 60 * 60),
+        ("torrent_tracker_interval_secs", 0, 86_400),
     ];
 
     for (field, min, max) in cases {

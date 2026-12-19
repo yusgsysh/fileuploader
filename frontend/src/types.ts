@@ -204,6 +204,7 @@ export interface AppSettings {
   torrent_metadata_timeout_secs: number;
   torrent_share_ratio: number;
   torrent_seed_timeout_secs: number;
+  torrent_tracker_interval_secs: number;
 }
 
 export interface S3Config {
