@@ -15,6 +15,7 @@ import type {
   Task,
   TaskDetail,
   TorrentDetail,
+  UploadTorrentInput,
   TorrentFile,
   TorrentTask,
 } from "@/types";
@@ -51,6 +52,37 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       "X-XSRF-TOKEN": csrfToken(),
       ...(init?.headers ?? {}),
     },
+  });
+  if (!response.ok) {
+    let message = `请求失败（${response.status}）`;
+    let code = "request_failed";
+    try {
+      const body = await response.json();
+      message = body?.error?.message ?? message;
+      code = body?.error?.code ?? code;
+    } catch {
+      // Keep the status-based fallback.
+    }
+    if (response.status === 401 && !path.startsWith("/auth/")) {
+      window.dispatchEvent(new Event("fu:unauthorized"));
+    }
+    throw new ApiError(message, code, response.status);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+async function requestMultipart<T>(path: string, formData: FormData): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      Accept: "application/json",
+      "X-XSRF-TOKEN": csrfToken(),
+    },
+    body: formData,
   });
   if (!response.ok) {
     let message = `请求失败（${response.status}）`;
@@ -112,6 +144,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  uploadTorrent: (input: UploadTorrentInput) => {
+    const form = new FormData();
+    form.append("torrent", input.torrent);
+    if (input.s3_config_id) form.append("s3_config_id", input.s3_config_id);
+    if (input.bucket) form.append("bucket", input.bucket);
+    if (input.object_key) form.append("object_key", input.object_key);
+    if (input.filename) form.append("filename", input.filename);
+    form.append("allow_overwrite", String(Boolean(input.allow_overwrite)));
+    form.append("paused", String(Boolean(input.paused)));
+    return requestMultipart<TorrentTask>("/torrents/upload", form);
+  },
   pauseTorrent: (id: string) =>
     request<TorrentTask>(`/torrents/${id}/pause`, { method: "POST" }),
   resumeTorrent: (id: string) =>

@@ -88,7 +88,9 @@ volume.
 
 ## BitTorrent
 
-Submit a `magnet:?xt=urn:btih:...` URI from the **磁力下载** page (or `/api/torrents`). A single
+Submit a `magnet:?xt=urn:btih:...` URI or upload a `.torrent` file from the **磁力下载** page
+(or `/api/torrents` / `/api/torrents/upload`). Uploaded torrent bytes are stored in SQLite so
+restarts and retries work without the original file. A single
 long-running `librqbit` session downloads selected files into a dedicated temporary directory, then the
 existing S3 multipart engine uploads each selected file. Metadata, file selection, pause state,
 download/upload stages, attempts and history are persisted in SQLite; active torrent tasks are

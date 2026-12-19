@@ -36,6 +36,30 @@ async fn torrent_routes_require_authentication(app: Application) {
         .json(json!({ "files": [0] }))
         .await
         .assert_unauthorized();
+    app.post("/api/torrents/upload")
+        .attach(
+            "torrent",
+            laravel::http::client::Attachment::from_data(b"invalid", "sample.torrent"),
+        )
+        .await
+        .assert_unauthorized();
+}
+
+#[laravel::test]
+async fn torrent_upload_validates_file_bytes(app: Application) {
+    let session = authenticated(&app).await;
+    session.assert_ok();
+
+    app.post("/api/torrents/upload")
+        .with_cookies_from(&session)
+        .attach(
+            "torrent",
+            laravel::http::client::Attachment::from_data(b"not a torrent", "sample.torrent"),
+        )
+        .form(&[("s3_config_id", "default")])
+        .await
+        .assert_bad_request()
+        .assert_json_path("error.code", "bad_request");
 }
 
 #[laravel::test]
@@ -154,6 +178,7 @@ async fn torrent_tasks_files_and_selection_persist_and_can_be_recovered() {
         total_bytes: 0,
         selected_bytes: 0,
         requested_files_json: Some("[1]".into()),
+        torrent_data: Some(b"torrent-bytes".to_vec()),
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
     };
@@ -220,6 +245,7 @@ async fn torrent_tasks_files_and_selection_persist_and_can_be_recovered() {
     assert_eq!(torrent.torrent_id, Some(7));
     assert!(torrent.metadata_resolved);
     assert!(torrent.paused);
+    assert_eq!(torrent.torrent_data.as_deref(), Some(&b"torrent-bytes"[..]));
     assert_eq!(torrent.selected_bytes, 100);
     let files = reopened.list_torrent_files(id).await.unwrap();
     assert_eq!(files.len(), 2);

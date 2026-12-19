@@ -173,6 +173,7 @@ struct TorrentTaskRow {
     total_bytes: i64,
     selected_bytes: i64,
     requested_files_json: Option<String>,
+    torrent_data: Option<Vec<u8>>,
     created_at: String,
     updated_at: String,
 }
@@ -189,6 +190,7 @@ impl From<TorrentTaskRow> for TorrentTaskRecord {
             total_bytes: row.total_bytes,
             selected_bytes: row.selected_bytes,
             requested_files_json: row.requested_files_json,
+            torrent_data: row.torrent_data,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -376,6 +378,7 @@ impl Store {
                 total_bytes INTEGER NOT NULL DEFAULT 0,
                 selected_bytes INTEGER NOT NULL DEFAULT 0,
                 requested_files_json TEXT,
+                torrent_data BLOB,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -409,6 +412,16 @@ impl Store {
             )
             .execute(&self.pool)
             .await?;
+        }
+        let has_torrent_data: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('torrent_tasks') WHERE name = 'torrent_data'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if has_torrent_data == 0 {
+            sqlx::query("ALTER TABLE torrent_tasks ADD COLUMN torrent_data BLOB")
+                .execute(&self.pool)
+                .await?;
         }
         Ok(())
     }
@@ -1042,8 +1055,9 @@ impl Store {
         sqlx::query(
             r#"INSERT INTO torrent_tasks
                (task_id, info_hash, torrent_name, torrent_id, paused, metadata_resolved,
-                total_bytes, selected_bytes, requested_files_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                total_bytes, selected_bytes, requested_files_json, torrent_data,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         )
         .bind(&task.task_id)
         .bind(&task.info_hash)
@@ -1054,6 +1068,7 @@ impl Store {
         .bind(task.total_bytes)
         .bind(task.selected_bytes)
         .bind(&task.requested_files_json)
+        .bind(&task.torrent_data)
         .bind(&task.created_at)
         .bind(&task.updated_at)
         .execute(&self.pool)
@@ -1064,7 +1079,8 @@ impl Store {
     pub async fn get_torrent_task(&self, task_id: &str) -> Result<Option<TorrentTaskRecord>> {
         let row = sqlx::query_as::<_, TorrentTaskRow>(
             "SELECT task_id, info_hash, torrent_name, torrent_id, paused, metadata_resolved,
-                    total_bytes, selected_bytes, requested_files_json, created_at, updated_at
+                    total_bytes, selected_bytes, requested_files_json, torrent_data,
+                    created_at, updated_at
              FROM torrent_tasks WHERE task_id = ?",
         )
         .bind(task_id)

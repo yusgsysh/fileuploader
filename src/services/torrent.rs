@@ -60,6 +60,20 @@ pub struct TorrentSnapshot {
 }
 
 #[derive(Clone)]
+pub enum TorrentSource<'a> {
+    Magnet(&'a str),
+    Bytes(&'a [u8]),
+}
+
+pub fn validate_torrent_bytes(bytes: &[u8]) -> Result<(), TorrentError> {
+    if bytes.is_empty() {
+        return Err(TorrentError::Add("torrent file is empty".into()));
+    }
+    librqbit::torrent_from_bytes(bytes)
+        .map(|_| ())
+        .map_err(|error| TorrentError::Add(format!("invalid .torrent file: {error:#}")))
+}
+
 pub struct TorrentHandle {
     inner: Arc<ManagedTorrent>,
 }
@@ -239,7 +253,7 @@ impl TorrentService {
     pub async fn add(
         &self,
         settings: &AppSettings,
-        magnet: &str,
+        source: TorrentSource<'_>,
         output_dir: &Path,
         only_files: Option<Vec<usize>>,
         paused: bool,
@@ -256,7 +270,14 @@ impl TorrentService {
             ..Default::default()
         };
         let timeout_secs = settings.torrent_metadata_timeout_secs.max(30) as u64;
-        let add = session.add_torrent(AddTorrent::from_url(magnet.to_owned()), Some(options));
+        let add = match source {
+            TorrentSource::Magnet(magnet) => {
+                session.add_torrent(AddTorrent::from_url(magnet.to_owned()), Some(options))
+            }
+            TorrentSource::Bytes(bytes) => {
+                session.add_torrent(AddTorrent::from_bytes(bytes.to_vec()), Some(options))
+            }
+        };
         let response = tokio::select! {
             _ = cancel.cancelled() => return Err(TorrentError::Cancelled),
             result = tokio::time::timeout(Duration::from_secs(timeout_secs), add) => {

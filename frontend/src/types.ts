@@ -143,6 +143,16 @@ export interface CreateTorrentInput {
   selected_files?: number[];
 }
 
+export interface UploadTorrentInput {
+  torrent: File;
+  s3_config_id?: string;
+  bucket?: string;
+  object_key?: string;
+  filename?: string;
+  allow_overwrite?: boolean;
+  paused?: boolean;
+}
+
 export interface CreateTaskInput {
   url: string;
   source_type: SourceType;

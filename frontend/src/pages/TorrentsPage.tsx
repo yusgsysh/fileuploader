@@ -11,6 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
+  Upload,
   Users,
   X,
   XCircle,
@@ -60,6 +61,8 @@ function errorMessage(error: unknown): string {
 export function TorrentsPage() {
   const [form, setForm] = useState<TorrentForm>(initialForm);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mode, setMode] = useState<"magnet" | "file">("magnet");
+  const [torrentFile, setTorrentFile] = useState<File | null>(null);
   const queryClient = useQueryClient();
 
   const { data: configs } = useQuery({
@@ -112,6 +115,22 @@ export function TorrentsPage() {
     onError: (error) => toast.error("添加磁力任务失败", { description: errorMessage(error) }),
   });
 
+  const createUpload = useMutation({
+    mutationFn: api.uploadTorrent,
+    onSuccess: (task) => {
+      refreshAll();
+      setForm((current) => ({
+        ...initialForm,
+        s3_config_id: current.s3_config_id,
+        bucket: current.bucket,
+      }));
+      setTorrentFile(null);
+      setSelectedId(task.id);
+      toast.success("种子任务已添加", { description: task.filename });
+    },
+    onError: (error) => toast.error("上传种子文件失败", { description: errorMessage(error) }),
+  });
+
   const action = useMutation({
     mutationFn: async ({
       kind,
@@ -144,16 +163,32 @@ export function TorrentsPage() {
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form.url.trim()) {
-      toast.error("请粘贴 Magnet URI");
-      return;
-    }
     if (!form.s3_config_id) {
       toast.error("请选择 S3 配置");
       return;
     }
     if (!form.bucket.trim()) {
       toast.error("请填写存储桶名称");
+      return;
+    }
+    if (mode === "file") {
+      if (!torrentFile) {
+        toast.error("请选择 .torrent 种子文件");
+        return;
+      }
+      createUpload.mutate({
+        torrent: torrentFile,
+        s3_config_id: form.s3_config_id,
+        bucket: form.bucket.trim(),
+        object_key: form.object_key.trim() || undefined,
+        filename: form.filename.trim() || undefined,
+        allow_overwrite: form.allow_overwrite,
+        paused: form.paused,
+      });
+      return;
+    }
+    if (!form.url.trim()) {
+      toast.error("请粘贴 Magnet URI");
       return;
     }
     create.mutate({
@@ -206,16 +241,67 @@ export function TorrentsPage() {
           <h2 className="text-sm font-semibold text-slate-900">添加磁力任务</h2>
         </div>
         <form onSubmit={submit} className="space-y-4 p-4 sm:p-6">
-          <Field label="Magnet URI">
-            <Input
-              value={form.url}
-              onChange={(event) => update("url", event.target.value)}
-              placeholder="magnet:?xt=urn:btih:..."
-              spellCheck={false}
-              className="font-mono text-base sm:text-xs"
-              autoFocus
-            />
-          </Field>
+          <div className="inline-flex w-full gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setMode("magnet")}
+              className={cn(
+                "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:flex-none",
+                mode === "magnet"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700",
+              )}
+            >
+              <Magnet className="h-3.5 w-3.5" />
+              Magnet URI
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("file")}
+              className={cn(
+                "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:flex-none",
+                mode === "file"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700",
+              )}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              上传种子文件
+            </button>
+          </div>
+          {mode === "magnet" ? (
+            <Field label="Magnet URI">
+              <Input
+                value={form.url}
+                onChange={(event) => update("url", event.target.value)}
+                placeholder="magnet:?xt=urn:btih:..."
+                spellCheck={false}
+                className="font-mono text-base sm:text-xs"
+                autoFocus
+              />
+            </Field>
+          ) : (
+            <Field label="种子文件（.torrent，最大 10 MiB）">
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
+                <input
+                  type="file"
+                  accept=".torrent,application/x-bittorrent"
+                  onChange={(event) => setTorrentFile(event.target.files?.[0] ?? null)}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-cyan-50 file:px-3 file:py-2 file:text-xs file:font-medium file:text-cyan-700 hover:file:bg-cyan-100"
+                />
+                {torrentFile ? (
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="min-w-0 truncate font-mono">{torrentFile.name}</span>
+                    <span className="shrink-0">{formatBytes(torrentFile.size)}</span>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    选择本地 .torrent 文件，解析元数据后进入 S3 上传流程。
+                  </p>
+                )}
+              </div>
+            </Field>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="S3 配置">
               <Select
@@ -286,15 +372,26 @@ export function TorrentsPage() {
             <Button
               type="submit"
               size="lg"
-              disabled={create.isPending || !form.url.trim() || !configs?.length}
+              disabled={
+                create.isPending ||
+                createUpload.isPending ||
+                !configs?.length ||
+                !form.s3_config_id ||
+                !form.bucket.trim() ||
+                (mode === "file" ? !torrentFile : !form.url.trim())
+              }
               className="w-full sm:w-auto sm:min-w-[180px]"
             >
-              {create.isPending ? (
+              {create.isPending || createUpload.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ArrowUpFromLine className="h-4 w-4" />
               )}
-              {create.isPending ? "正在添加…" : "添加磁力任务"}
+              {create.isPending || createUpload.isPending
+                ? "正在添加…"
+                : mode === "file"
+                  ? "上传种子任务"
+                  : "添加磁力任务"}
             </Button>
           </div>
         </form>

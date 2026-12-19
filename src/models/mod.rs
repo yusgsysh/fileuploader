@@ -712,7 +712,11 @@ pub struct CreateTorrentRequest {
     pub paused: bool,
     #[serde(default, alias = "files")]
     pub selected_files: Option<Vec<usize>>,
+    #[serde(default, skip)]
+    pub torrent_bytes: Option<Vec<u8>>,
 }
+
+pub const MAX_TORRENT_FILE_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct TorrentTaskRecord {
@@ -725,6 +729,7 @@ pub struct TorrentTaskRecord {
     pub total_bytes: i64,
     pub selected_bytes: i64,
     pub requested_files_json: Option<String>,
+    pub torrent_data: Option<Vec<u8>>,
     pub created_at: String,
     pub updated_at: String,
 }

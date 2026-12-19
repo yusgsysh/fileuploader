@@ -27,6 +27,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/api/torrents", torrents::index);
         route.post("/api/torrents", torrents::store);
+        route.post("/api/torrents/upload", torrents::store_upload);
         route.get("/api/torrents/{id}", torrents::show);
         route.delete("/api/torrents/{id}", torrents::destroy);
         route.post("/api/torrents/{id}/pause", torrents::pause);

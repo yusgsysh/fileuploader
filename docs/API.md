@@ -37,6 +37,7 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
 | `POST` | `/api/tasks/{id}/retry` | yes | Requeue a failed/cancelled task |
 | `GET` | `/api/torrents` | yes | Newest first; BitTorrent tasks with file-selection counts |
 | `POST` | `/api/torrents` | yes | Add a Magnet URI task; `201` with the torrent task DTO |
+| `POST` | `/api/torrents/upload` | yes | Upload a `.torrent` file (multipart field `torrent`, max 10 MiB); `201` with the torrent task DTO |
 | `GET` | `/api/torrents/{id}` | yes | Torrent task DTO plus `files[]` and `history[]` |
 | `POST` | `/api/torrents/{id}/pause` | yes | Pause a downloading torrent |
 | `POST` | `/api/torrents/{id}/resume` | yes | Resume a paused torrent |
@@ -78,6 +79,11 @@ Codes are `bad_request`, `unauthorized`, `forbidden`, `not_found`, `method_not_a
   `GET /api/torrents/{id}/files` until files appear. Torrent tasks are also regular task rows,
   so they appear in `GET /api/tasks`, stream through `/api/events`, and use
   `POST /api/tasks/{id}/retry` after failure.
+- `POST /api/torrents/upload` is `multipart/form-data` with the `.torrent` file in the `torrent`
+  field (maximum 10 MiB) and the same optional destination/options fields as `POST /api/torrents`
+  (`s3_config_id`, `bucket`, `object_key`, `filename`, `allow_overwrite`, `paused`). The uploaded
+  bytes are validated and persisted in SQLite so restarts and retries do not require the original
+  file; metadata and file selection become available through the task endpoints.
 - `PUT /api/torrents/{id}/files` replaces the selection with non-empty file indices and returns
   the updated file list. Selection is rejected once uploading has started.
 - `POST /api/s3/test` accepts `{"config_id":"default"}` or `{"config":{"...full configuration..."}}`.

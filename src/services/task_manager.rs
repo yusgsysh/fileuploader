@@ -26,9 +26,9 @@ use crate::{
     error::AppError,
     models::{
         AppSettings, CreateTaskRequest, CreateTorrentRequest, DownloadLinkDto, DownloadMode,
-        MegaProgress, ResolvedSource, S3ConfigRecord, SourceType, TaskDetailDto, TaskDto,
-        TaskRecord, TaskStage, TaskStatus, TorrentDetailDto, TorrentFileDto, TorrentFileRecord,
-        TorrentProgress, TorrentTaskDto, TorrentTaskRecord,
+        MAX_TORRENT_FILE_BYTES, MegaProgress, ResolvedSource, S3ConfigRecord, SourceType,
+        TaskDetailDto, TaskDto, TaskRecord, TaskStage, TaskStatus, TorrentDetailDto,
+        TorrentFileDto, TorrentFileRecord, TorrentProgress, TorrentTaskDto, TorrentTaskRecord,
     },
     progress::{ProgressHandle, ProgressRegistry},
     security::{
@@ -39,7 +39,7 @@ use crate::{
         http::{HttpDownloader, HttpSourceSpec},
         mega::{self, MegaFile, MegaService},
         s3::{S3Service, StreamPart, UploadRequest, public_object_url},
-        torrent::{self, TorrentService},
+        torrent::{self, TorrentService, TorrentSource},
     },
     support::config::create_private_dir,
 };
@@ -377,6 +377,7 @@ impl TaskManager {
                     allow_overwrite: request.allow_overwrite,
                     paused: false,
                     selected_files: None,
+                    torrent_bytes: None,
                 })
                 .await;
         }
@@ -520,8 +521,25 @@ impl TaskManager {
             )));
         }
 
-        let url_text = request.url.trim().to_string();
-        validate_magnet_uri(&url_text).map_err(AppError::bad_request)?;
+        let mut url_text = request.url.trim().to_string();
+        let torrent_data = request.torrent_bytes;
+        if let Some(data) = torrent_data.as_deref() {
+            if data.is_empty() {
+                return Err(AppError::bad_request("Torrent file is empty"));
+            }
+            if data.len() > MAX_TORRENT_FILE_BYTES {
+                return Err(AppError::bad_request(
+                    "Torrent file exceeds the 10 MiB upload limit",
+                ));
+            }
+            torrent::validate_torrent_bytes(data)
+                .map_err(|error| AppError::bad_request(error.to_string()))?;
+            if url_text.is_empty() {
+                url_text = "torrent://uploaded/torrent".to_string();
+            }
+        } else {
+            validate_magnet_uri(&url_text).map_err(AppError::bad_request)?;
+        }
         let config = self
             .resolve_s3_config(request.s3_config_id.as_deref())
             .await?;
@@ -608,6 +626,7 @@ impl TaskManager {
             total_bytes: 0,
             selected_bytes: 0,
             requested_files_json,
+            torrent_data,
             created_at: timestamp.clone(),
             updated_at: timestamp,
         };
@@ -1897,10 +1916,14 @@ impl TaskManager {
             .flatten()
             .map(|task| task.paused)
             .unwrap_or(torrent_task.paused);
+        let source = match torrent_task.torrent_data.as_deref() {
+            Some(bytes) => TorrentSource::Bytes(bytes),
+            None => TorrentSource::Magnet(&record.url),
+        };
         let handle = self
             .inner
             .torrent
-            .add(settings, &record.url, &task_dir, selection, paused, token)
+            .add(settings, source, &task_dir, selection, paused, token)
             .await
             .map_err(|error| {
                 if error.is_cancelled() || token.is_cancelled() {

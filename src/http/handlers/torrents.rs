@@ -1,9 +1,13 @@
-use laravel::http::NoContent;
+use laravel::http::{NoContent, UploadedFile};
 use laravel::prelude::*;
 
 use crate::{
     error::AppError,
-    models::{CreateTorrentRequest, TorrentDetailDto, TorrentFileDto, TorrentTaskDto},
+    models::{
+        CreateTorrentRequest, MAX_TORRENT_FILE_BYTES, TorrentDetailDto, TorrentFileDto,
+        TorrentTaskDto,
+    },
+    security::sanitize_filename,
     services::task_manager::TaskManager,
 };
 
@@ -44,8 +48,41 @@ impl From<CreateTorrentInput> for CreateTorrentRequest {
             allow_overwrite: input.allow_overwrite,
             paused: input.paused,
             selected_files: input.selected_files,
+            torrent_bytes: None,
         }
     }
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UploadTorrentInput {
+    #[validate(required, max_kilobytes(10240))]
+    pub torrent: UploadedFile,
+    #[serde(default)]
+    #[validate(max_length(255))]
+    pub s3_config_id: Option<String>,
+    #[serde(default)]
+    #[validate(max_length(255))]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    #[validate(max_length(4096))]
+    pub object_key: Option<String>,
+    #[serde(default)]
+    #[validate(max_length(512))]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub allow_overwrite: Option<String>,
+    #[serde(default)]
+    pub paused: Option<String>,
+}
+
+fn parse_form_bool(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        )
+    })
 }
 
 #[laravel::query]
@@ -72,6 +109,51 @@ pub async fn store(
     Valid(input): Valid<CreateTorrentInput>,
 ) -> laravel::Result<(StatusCode, Json<TorrentTaskDto>)> {
     let record = manager.create_torrent_task(input.into()).await?;
+    let dto = manager.torrent_task_dto(&record).await?;
+    Ok((StatusCode::CREATED, Json(dto)))
+}
+
+pub async fn store_upload(
+    manager: Inject<TaskManager>,
+    Valid(input): Valid<UploadTorrentInput>,
+) -> laravel::Result<(StatusCode, Json<TorrentTaskDto>)> {
+    if input.torrent.size() > MAX_TORRENT_FILE_BYTES as u64 {
+        return Err(AppError::bad_request("Torrent file exceeds the 10 MiB upload limit").into());
+    }
+    let bytes = input.torrent.bytes().await.map_err(|error| {
+        AppError::bad_request(format!("Cannot read uploaded torrent file: {error}"))
+    })?;
+    if bytes.is_empty() {
+        return Err(AppError::bad_request("Torrent file is empty").into());
+    }
+    let client_name = sanitize_filename(input.torrent.client_name());
+    let base_name = client_name
+        .strip_suffix(".torrent")
+        .or_else(|| client_name.strip_suffix(".TORRENT"))
+        .unwrap_or(&client_name)
+        .trim()
+        .to_string();
+    let filename = input
+        .filename
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| (!base_name.is_empty()).then(|| base_name.clone()));
+    let url = format!(
+        "torrent://uploaded/{}",
+        client_name.replace(' ', "_").replace('?', "_")
+    );
+    let record = manager
+        .create_torrent_task(CreateTorrentRequest {
+            url,
+            s3_config_id: input.s3_config_id,
+            bucket: input.bucket,
+            object_key: input.object_key,
+            filename,
+            allow_overwrite: parse_form_bool(input.allow_overwrite.as_deref()),
+            paused: parse_form_bool(input.paused.as_deref()),
+            selected_files: None,
+            torrent_bytes: Some(bytes),
+        })
+        .await?;
     let dto = manager.torrent_task_dto(&record).await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
