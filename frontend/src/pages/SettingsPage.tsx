@@ -547,7 +547,7 @@ function TorrentSettings({ state }: { state: SettingsState }) {
             onChange={(value) => update("torrent_metadata_timeout_secs", value)}
           />
           <NumberField
-            label="共享率目标（0 为下载完成后停止做种）"
+            label="共享率目标（0 为上传完成后立即结束）"
             suffix="倍"
             value={settings.torrent_share_ratio}
             min={0}

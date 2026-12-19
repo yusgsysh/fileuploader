@@ -143,9 +143,10 @@ DHT/peer settings, speed limits, metadata timeout, task concurrency, the custom 
 ratio (`TORRENT_SHARE_RATIO`; 0 stops seeding as soon as the download finishes) and seeding timeout
 (`TORRENT_SEED_TIMEOUT_SECS`) are configured with the `TORRENT_*` variables in `.env.example`
 (also exposed in Settings). S3 upload starts immediately after the download completes. When a
-non-zero share ratio is set, the torrent keeps seeding in parallel with the S3 upload until
-`uploaded_bytes / downloaded_bytes` reaches the target (or the seeding timeout expires), then stops
-automatically; seeding also stops when the upload/task finishes. Port changes take effect after
+non-zero share ratio is set, the torrent keeps seeding in parallel with the S3 upload and after
+the upload completes until `uploaded_bytes / downloaded_bytes` reaches the target (or the seeding
+timeout expires); only then does the task finish and clean up its local files. With share ratio 0
+the task finishes and cleans up as soon as the upload completes. Port changes take effect after
 restarting the service.
 
 ## S3 / Cloudflare R2

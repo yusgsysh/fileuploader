@@ -2146,7 +2146,7 @@ impl TaskManager {
 
         let target_ratio = settings.torrent_share_ratio.max(0.0);
         let seeding_stop = CancellationToken::new();
-        let seeding_task = if target_ratio > 0.0 {
+        let mut seeding_task = if target_ratio > 0.0 {
             if let Some(mut current) = progress.torrent() {
                 current.state = "uploading + seeding".into();
                 current.share_ratio_target = target_ratio;
@@ -2209,16 +2209,37 @@ impl TaskManager {
         let result = self
             .upload_torrent_files(record, settings, progress, token, &local_files)
             .await;
-        seeding_stop.cancel();
-        if let Some(task) = seeding_task {
-            let _ = task.await;
+        if result.is_ok() {
+            let waiting = seeding_task
+                .as_ref()
+                .is_some_and(|task| !task.is_finished());
+            if waiting {
+                progress.set_stage(TaskStage::Seeding);
+                if let Some(mut current) = progress.torrent() {
+                    current.state = "seeding".into();
+                    progress.set_torrent(Some(current));
+                }
+            }
+            // S3 upload is complete; keep seeding until the share ratio target,
+            // the seeding timeout, or task cancellation ends the monitor.
+            if let Some(task) = seeding_task.take() {
+                let _ = task.await;
+            }
+        } else {
+            seeding_stop.cancel();
+            if let Some(task) = seeding_task.take() {
+                let _ = task.await;
+            }
         }
         let _ = self.inner.torrent.remove(handle.id(), false).await;
+        if token.is_cancelled() {
+            let _ = torrent::cleanup_task_dir(&task_dir).await;
+            return Err(TaskFailure::cancelled());
+        }
         if result
             .as_ref()
             .err()
             .is_some_and(|failure| failure.cancelled)
-            || token.is_cancelled()
         {
             let _ = torrent::cleanup_task_dir(&task_dir).await;
         }
