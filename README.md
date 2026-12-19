@@ -122,8 +122,8 @@ Volumes, Compose/Podman/systemd, backups, the legacy import, and troubleshooting
 The audit, the accepted changes and the reproducible benchmark are documented in
 [docs/performance-audit.md](docs/performance-audit.md),
 [docs/performance-optimization.md](docs/performance-optimization.md) and
-[docs/performance-benchmark.md](docs/performance-benchmark.md). Measurements run in
-`.github/workflows/performance.yml`; complete Rust toolchain runs are in CI only.
+[docs/performance-benchmark.md](docs/performance-benchmark.md). Measurements can be reproduced
+with `scripts/benchmark.py`; complete Rust toolchain runs are in CI only.
 
 ## License
 

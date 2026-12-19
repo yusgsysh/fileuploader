@@ -112,7 +112,7 @@ and did not cost throughput in the load table above.
 
 ## Interpretation rules
 
-- Only runs from `.github/workflows/performance.yml` are comparable. Local
+- Only runs from the dedicated performance workflow are comparable. Local
   numbers, container numbers and different runner instances have different CPU
   counts, cgroup limits and neighbours. The same-runner A/B removes most of it,
   but a single run still cannot prove a 2 % change. The comparison thresholds in

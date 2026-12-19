@@ -1,7 +1,7 @@
 # Performance and idle-memory optimizations
 
 Each change below maps to a finding in `docs/performance-audit.md`. Numbers in
-`docs/performance-benchmark.md` come from `.github/workflows/performance.yml`;
+`docs/performance-benchmark.md` come from the performance benchmark;
 nothing was accepted on the strength of the diff alone.
 
 ## 1. Idle-aware progress loop
@@ -150,7 +150,7 @@ budget and the clamping behaviour.
 
 ## 11. CI coverage added for the changed paths
 
-Files: `.github/workflows/ci.yml`, `.github/workflows/performance.yml`
+Files: `.github/workflows/ci.yml`
 
 - `cargo check --all-targets --locked` as an explicit compile check.
 - `cargo test --doc --locked` for documentation examples.
