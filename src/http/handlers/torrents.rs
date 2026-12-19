@@ -139,7 +139,7 @@ pub async fn store_upload(
         .or_else(|| (!base_name.is_empty()).then(|| base_name.clone()));
     let url = format!(
         "torrent://uploaded/{}",
-        client_name.replace(' ', "_").replace('?', "_")
+        client_name.replace([' ', '?'], "_")
     );
     let record = manager
         .create_torrent_task(CreateTorrentRequest {
