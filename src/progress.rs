@@ -545,6 +545,7 @@ impl ProgressHandle {
         self.inner.torrent.read().unwrap().clone()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_torrent_transfer(
         &self,
         share_ratio: f64,
